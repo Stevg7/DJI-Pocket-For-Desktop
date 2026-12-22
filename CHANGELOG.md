@@ -4,6 +4,11 @@
 
 ---
 
+### 文档 (Docs)
+- 在 [README.md](README.md) 与 [README.en.md](README.en.md) 中新增 GitHub Releases 与 `v1.3.0` `.msi` 安装包下载路径。
+
+---
+
 ## [1.3.0] - 2026-12-22
 
 ### 新增 (Added)
