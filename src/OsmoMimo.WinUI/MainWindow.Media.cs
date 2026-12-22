@@ -1,0 +1,851 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media.Imaging;
+using OpenCvSharp;
+using OsmoMimo.Core.Localization;
+using OsmoMimo.Core.Models;
+using OsmoMimo.WinUI.Windows;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
+
+namespace OsmoMimo.WinUI;
+
+public sealed partial class MainWindow
+{
+    private void OnRenderTick()
+    {
+        if (!_capture.TryAcquireLatestFrame(ref _lastFrameSeq, out var raw) || raw == null)
+        {
+            if (_recorder.IsRecording) UpdateRecBadge();
+            return;
+        }
+
+        _lastRawFrame?.Dispose();
+        _lastRawFrame = raw;
+        int fullW = raw.Cols, fullH = raw.Rows;
+
+        bool needFullGraded = (_recorder.IsRecording && _settings.Recording.ApplyColorToRecord) || _vcam.IsActive;
+        Mat? fullGraded = null;
+        if (needFullGraded)
+        {
+            fullGraded = _color.Process(raw, _settings.Color, applyTransform: true);
+            if (_recorder.IsRecording && _settings.Recording.ApplyColorToRecord)
+                _recorder.PushFrame(fullGraded);
+            if (_vcam.IsActive)
+                _vcam.Send(fullGraded);
+        }
+        else if (_recorder.IsRecording)
+        {
+            _recorder.PushFrame(raw);
+        }
+
+        // Fast preview path: keep crisp native 1080P (<=1920px) when clean;
+        // downscale to <=1280px only when pixel-level overlays or PC tracking are active.
+        bool heavyFx = _settings.Monitor.ZebraEnabled
+                       || _settings.Monitor.FalseColor
+                       || _settings.Monitor.FocusPeaking
+                       || (_settings.Tracking.Enabled && !_coopMode);
+        int previewMaxEdge = heavyFx ? 1280 : 1920;
+
+        Mat previewSrc;
+        bool ownsPreviewSrc = false;
+        if (fullGraded != null)
+        {
+            previewSrc = DownscaleForPreview(fullGraded, previewMaxEdge, out ownsPreviewSrc);
+        }
+        else
+        {
+            var scaled = DownscaleForPreview(raw, previewMaxEdge, out bool ownsScaled);
+            previewSrc = _color.Process(scaled, _settings.Color, applyTransform: true);
+            if (ownsScaled) scaled.Dispose();
+            ownsPreviewSrc = true;
+        }
+
+        try
+        {
+            // PC-side tracking every 2nd frame (~15-30Hz)
+            _trackTick++;
+            if (_settings.Tracking.Enabled && !_coopMode && (_trackTick % 2 == 0))
+            {
+                var tr = _tracker.Update(previewSrc, _settings.Tracking);
+                _lastTrackBox = tr.Box;
+                _lastTrackState = tr.State;
+                _lastTrackLabel = tr.Label;
+                _lastTrackTarget = tr.TargetNorm;
+                double vp = _settings.Color.MirrorH ? -tr.VelPan : tr.VelPan;
+                double vt = _settings.Color.FlipV ? -tr.VelTilt : tr.VelTilt;
+                _hw.SetVelocity(pan: vp, tilt: vt, zoom: _settings.Tracking.AutoZoom ? tr.VelZoom : null);
+                UpdateTrackStatusLabel(tr);
+            }
+            else if (!_settings.Tracking.Enabled)
+            {
+                _lastTrackBox = null;
+                _lastTrackState = "idle";
+            }
+
+            // Monitor overlays (zebra / false color / peaking)
+            _overlayPhase = (_overlayPhase + 1) % 600;
+            using var display = _scopes.ApplyMonitorOverlays(previewSrc, _settings.Monitor, _overlayPhase);
+            CanvasView.UpdateFrame(display);
+            CanvasView.SetTrackingOverlay(_lastTrackBox, _lastTrackState, _lastTrackLabel, _lastTrackTarget, previewSrc.Cols, previewSrc.Rows);
+            _pip?.UpdateFrame(display);
+
+            // Scopes at ~10Hz
+            _scopeTick++;
+            if ((_settings.Monitor.ShowHistogram || _settings.Monitor.ShowWaveform) && (_scopeTick % 3 == 0))
+            {
+                if (_settings.Monitor.ShowHistogram)
+                {
+                    using var hist = _scopes.ComputeHistogramImage(previewSrc);
+                    UpdateScopeBitmap(HistImage, hist);
+                }
+                if (_settings.Monitor.ShowWaveform)
+                {
+                    using var wave = _scopes.ComputeWaveformImage(previewSrc);
+                    UpdateScopeBitmap(WaveImage, wave);
+                }
+            }
+
+            string hud = $"{fullW}×{fullH}  {_frameStats.Codec}  {_frameStats.Fps:0.0}fps  P:{_axesState.Pan}° T:{_axesState.Tilt}° R:{_axesState.Roll}° Z:{_axesState.Zoom / 100.0:F2}×";
+            CanvasView.UpdateHud(hud);
+        }
+        finally
+        {
+            if (ownsPreviewSrc) previewSrc.Dispose();
+            fullGraded?.Dispose();
+        }
+
+        if (_recorder.IsRecording) UpdateRecBadge();
+    }
+
+    private static Mat DownscaleForPreview(Mat src, int maxEdge, out bool owned)
+    {
+        int longEdge = Math.Max(src.Cols, src.Rows);
+        if (longEdge <= maxEdge) { owned = false; return src; }
+        double scale = maxEdge / (double)longEdge;
+        var dst = new Mat();
+        Cv2.Resize(src, dst, new Size(Math.Max(160, (int)Math.Round(src.Cols * scale)), Math.Max(90, (int)Math.Round(src.Rows * scale))), 0, 0, InterpolationFlags.Linear);
+        owned = true;
+        return dst;
+    }
+
+    private static unsafe void UpdateScopeBitmap(Image target, Mat bgr)
+    {
+        int w = bgr.Cols, h = bgr.Rows;
+        if (target.Source is not WriteableBitmap wb || wb.PixelWidth != w || wb.PixelHeight != h)
+        {
+            wb = new WriteableBitmap(w, h);
+            target.Source = wb;
+        }
+        using var bgra = new Mat();
+        Cv2.CvtColor(bgr, bgra, ColorConversionCodes.BGR2BGRA);
+        using var stream = wb.PixelBuffer.AsStream();
+        stream.Seek(0, SeekOrigin.Begin);
+        stream.Write(new ReadOnlySpan<byte>(bgra.DataPointer, w * h * 4));
+        wb.Invalidate();
+    }
+
+    private void OnStatsUpdated(FrameStats st)
+    {
+        _frameStats = st;
+        PerfLabel.Text = $"{st.Fps:0.0} fps · {st.DecodeMs:0.0} ms";
+    }
+
+    private void UpdateRecBadge()
+    {
+        int sec = (int)_recorder.ElapsedSeconds;
+        RecTopText.Text = $"● REC {sec / 60:00}:{sec % 60:00}";
+    }
+
+    private void OnRecorderStateChanged(bool rec, string path)
+    {
+        BtnRecord.IsRecording = rec;
+        RecTopBadge.Visibility = rec ? Visibility.Visible : Visibility.Collapsed;
+        SetStatus(rec ? Loc.F("st_rec_started", path) : Loc.F("st_rec_saved", path), true);
+    }
+
+    private void ToggleRecord()
+    {
+        if (_recorder.IsRecording) { _recorder.Stop(); return; }
+        if (_lastRawFrame == null) { SetStatus(Loc.T("st_no_frame_rec"), true); return; }
+        var sz = _color.ApplyTransform(_lastRawFrame, _settings.Color);
+        int w = sz.Cols, h = sz.Rows;
+        sz.Dispose();
+        int fps = (int)Math.Max(15, Math.Round(_frameStats.Fps > 5 ? _frameStats.Fps : _settings.PreferredFps));
+        string aud = _settings.Recording.RecordAudio ? _currentAudioName : "";
+        _recorder.Start(_settings.Recording.RecordDir, w, h, fps, _settings.Recording.Container, _settings.Recording.VideoBitrateMbps, aud, GetActiveProfile().FilePrefix);
+    }
+
+    private void TriggerSnapshotOrCancel()
+    {
+        if (_countdownRemaining > 0)
+        {
+            _countdownRemaining = 0;
+            _countdownTimer.Stop();
+            CanvasView.SetCountdown(0);
+            SetStatus(Loc.T("st_cd_cancel"), true);
+            return;
+        }
+        int sec = _settings.Recording.SnapshotTimerSec;
+        if (sec > 0)
+        {
+            _countdownRemaining = sec;
+            CanvasView.SetCountdown(_countdownRemaining);
+            _countdownTimer.Start();
+            PlayBeep(880, 70);
+        }
+        else SaveSnapshotNow();
+    }
+
+    private void OnCountdownTick()
+    {
+        _countdownRemaining--;
+        if (_countdownRemaining > 0)
+        {
+            CanvasView.SetCountdown(_countdownRemaining);
+            PlayBeep(880, 70);
+        }
+        else
+        {
+            _countdownTimer.Stop();
+            CanvasView.SetCountdown(0);
+            PlayBeep(1320, 120);
+            SaveSnapshotNow();
+        }
+    }
+
+    private void SaveSnapshotNow()
+    {
+        if (_lastRawFrame == null) { SetStatus(Loc.T("st_no_frame_snap"), true); return; }
+        try
+        {
+            Directory.CreateDirectory(_settings.Recording.SnapshotDir);
+            string ext = _settings.Recording.SnapshotFormat == "jpg" ? "jpg" : "png";
+            string prefix = GetActiveProfile().FilePrefix;
+            string outPath = Path.Combine(_settings.Recording.SnapshotDir, $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss_fff}.{ext}");
+            using var graded = _color.Process(_lastRawFrame, _settings.Color, applyTransform: true);
+            if (ext == "jpg")
+                Cv2.ImWrite(outPath, graded, new ImageEncodingParam(ImwriteFlags.JpegQuality, _settings.Recording.JpegQuality));
+            else
+                Cv2.ImWrite(outPath, graded);
+            _flashAlpha = 0.85;
+            CanvasView.SetFlashAlpha(_flashAlpha);
+            _flashTimer.Start();
+            SetStatus(Loc.F("st_snap_saved", outPath), true);
+        }
+        catch (Exception ex) { SetStatus(Loc.F("st_snap_fail", ex.Message), true); }
+    }
+
+    private void OnFlashTick()
+    {
+        _flashAlpha -= 0.08;
+        if (_flashAlpha <= 0) { _flashAlpha = 0; _flashTimer.Stop(); }
+        CanvasView.SetFlashAlpha(_flashAlpha);
+    }
+
+    private static void PlayBeep(int freq, int durMs)
+    {
+        Task.Run(() => { try { Console.Beep(freq, durMs); } catch { } });
+    }
+
+    // ------------------------------------------------------------------ Velocity & Controls
+    private void UpdateCombinedVelocity()
+    {
+        if (_coopMode || _settings.Tracking.Enabled) return;
+        double sp = _settings.GimbalSpeed;
+        double kx = (_heldKeys.Contains(VirtualKey.D) || _heldKeys.Contains(VirtualKey.Right) ? 1 : 0)
+                    - (_heldKeys.Contains(VirtualKey.A) || _heldKeys.Contains(VirtualKey.Left) ? 1 : 0);
+        double ky = (_heldKeys.Contains(VirtualKey.W) || _heldKeys.Contains(VirtualKey.Up) ? 1 : 0)
+                    - (_heldKeys.Contains(VirtualKey.S) || _heldKeys.Contains(VirtualKey.Down) ? 1 : 0);
+        double kr = (_heldKeys.Contains(VirtualKey.E) ? 1 : 0) - (_heldKeys.Contains(VirtualKey.Q) ? 1 : 0);
+        double kz = (_heldKeys.Contains(VirtualKey.R) ? 1 : 0) - (_heldKeys.Contains(VirtualKey.F) ? 1 : 0);
+
+        double dx = _canvasDragVec.X * (_settings.InvertDragX ? -1.0 : 1.0);
+        double dy = _canvasDragVec.Y * (_settings.InvertDragY ? -1.0 : 1.0);
+
+        double vx = Math.Clamp(_joystickVec.X + dx + kx, -1.0, 1.0) * sp;
+        double vy = Math.Clamp(_joystickVec.Y + dy + ky, -1.0, 1.0) * sp * 0.85;
+        double vr = kr * sp * 0.6;
+        double vz = kz * 110.0;
+        _hw.SetVelocity(pan: vx, tilt: vy, roll: vr, zoom: vz);
+    }
+
+    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox) return;
+        var k = e.Key;
+        switch (k)
+        {
+            case VirtualKey.Escape:
+                if (_countdownRemaining > 0) TriggerSnapshotOrCancel();
+                else if (CanvasView.BoxSelectMode) { CanvasView.BoxSelectMode = false; BtnBoxSelect.IsChecked = false; PillBoxTrack.IsChecked = false; }
+                else if (_settings.Tracking.Enabled) StopTracking();
+                e.Handled = true;
+                return;
+            case VirtualKey.C: OnRecenterClick(sender, e); e.Handled = true; return;
+            case VirtualKey.Space: ToggleRecord(); e.Handled = true; return;
+            case VirtualKey.P: TriggerSnapshotOrCancel(); e.Handled = true; return;
+            case VirtualKey.G: OnCycleGridClick(sender, e); e.Handled = true; return;
+            case VirtualKey.M: OnMuteToggle(sender, e); e.Handled = true; return;
+        }
+        if (k is VirtualKey.W or VirtualKey.A or VirtualKey.S or VirtualKey.D
+            or VirtualKey.Up or VirtualKey.Down or VirtualKey.Left or VirtualKey.Right
+            or VirtualKey.Q or VirtualKey.E or VirtualKey.R or VirtualKey.F)
+        {
+            if (_heldKeys.Add(k)) UpdateCombinedVelocity();
+            e.Handled = true;
+        }
+    }
+
+    private void OnRootKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (_heldKeys.Remove(e.Key)) UpdateCombinedVelocity();
+    }
+
+    // ------------------------------------------------------------------ UI Event Handlers
+    private void OnSelectorBarChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (TabGimbal == null || sender.SelectedItem == null) return;
+        TabGimbal.Visibility = ReferenceEquals(sender.SelectedItem, SelGimbal) ? Visibility.Visible : Visibility.Collapsed;
+        TabImage.Visibility = ReferenceEquals(sender.SelectedItem, SelImage) ? Visibility.Visible : Visibility.Collapsed;
+        TabTracking.Visibility = ReferenceEquals(sender.SelectedItem, SelTracking) ? Visibility.Visible : Visibility.Collapsed;
+        TabOutput.Visibility = ReferenceEquals(sender.SelectedItem, SelOutput) ? Visibility.Visible : Visibility.Collapsed;
+        TabSettings.Visibility = ReferenceEquals(sender.SelectedItem, SelSettings) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnJoystickExpanderChanged(object sender, object e)
+    {
+        if (_suppressUiEvents || JoystickExpander == null) return;
+        _settings.JoystickExpanded = JoystickExpander.IsExpanded;
+        _settings.Save();
+    }
+
+    private void OnTogglePanel(object sender, RoutedEventArgs e)
+    {
+        bool show = BtnTogglePanel.IsChecked == true;
+        InspectorPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        InspectorCol.Width = show ? new GridLength(424) : new GridLength(0);
+    }
+
+    private void OnPipToggle(object sender, RoutedEventArgs e)
+    {
+        if (BtnPip.IsChecked == true)
+        {
+            if (_pip == null)
+            {
+                _pip = new PipMonitorWindow();
+                _pip.RecenterRequested += () => DispatcherQueue.TryEnqueue(() => _hw.Recenter());
+                _pip.ZoomStepRequested += d => DispatcherQueue.TryEnqueue(() => StepZoom(d));
+                _pip.ClosedPip += () => DispatcherQueue.TryEnqueue(() => { _pip = null; BtnPip.IsChecked = false; });
+            }
+            _pip.Activate();
+        }
+        else { _pip?.Close(); _pip = null; }
+    }
+
+    private async void OnCapsClick(object sender, RoutedEventArgs e)
+    {
+        if (Content.XamlRoot != null)
+            await CapabilityDialog.ShowAsync(Content.XamlRoot, _probeData);
+    }
+
+    private async void OnAboutClick(object sender, RoutedEventArgs e)
+    {
+        if (Content.XamlRoot == null) return;
+        string? info = _frameStats.Width > 0
+            ? $"{_frameStats.Width}×{_frameStats.Height} {_frameStats.Codec} @ {_frameStats.Fps:0.0} fps ({_frameStats.DecodeMs:0.0} ms)"
+            : null;
+        await AboutDialog.ShowAsync(Content.XamlRoot, _probeData, info);
+    }
+
+    private void OnOpenConfigDir(object sender, RoutedEventArgs e)
+    {
+        var dir = Path.GetDirectoryName(AppSettings.ResolveConfigFile()) ?? AppContext.BaseDirectory;
+        OpenFolder(dir);
+    }
+
+    private async void OnResetAllSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (Content.XamlRoot == null) return;
+        var dlg = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = Loc.T("dlg_reset_title"),
+            Content = new TextBlock { Text = Loc.T("dlg_reset_msg"), TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = Loc.T("dlg_reset_ok"),
+            CloseButtonText = Loc.T("btn_cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            RequestedTheme = ElementTheme.Dark,
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var fresh = new AppSettings();
+            fresh.Save();
+            SetStatus(Loc.T("st_reset_done"), true);
+        }
+    }
+
+    private void OnReconnectClick(object sender, RoutedEventArgs e) => Bootstrap();
+    private void OnRecenterClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.Recenter(); }
+    private void OnSelfieFlipClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.SelfieFlip(); }
+    private void OnRollZeroClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.MoveTo(roll: 0, speed: 120); }
+    private void OnZoomResetClick(object sender, RoutedEventArgs e) => _hw.MoveTo(zoom: 100, speed: 140);
+    private void OnSyncPoseClick(object sender, RoutedEventArgs e) => OnPoseUpdated(_hw.GetPose());
+    private void StepZoom(double delta)
+    {
+        int target = Math.Clamp(SlZoom.Value + (int)Math.Round(delta), SlZoom.Minimum, SlZoom.Maximum);
+        SlZoom.SetValueSilent(target);
+        _axesState = _axesState with { Zoom = target };
+        UpdatePoseReadout(_axesState);
+        _hw.SetImmediate(zoom: target);
+    }
+
+    private void OnDragOptionToggled(object sender, RoutedEventArgs e) => ApplyDragOptions();
+    private void OnDragOptionChanged(object sender, RoutedEventArgs e) => ApplyDragOptions();
+
+    private void ApplyDragOptions()
+    {
+        if (_suppressUiEvents || ChkInvertX == null || ChkInvertY == null || ChkDragIndicator == null || BtnInvertDrag == null || CanvasView == null) return;
+        _settings.InvertDragX = ChkInvertX.IsChecked == true;
+        _settings.InvertDragY = ChkInvertY.IsChecked == true;
+        _settings.ShowDragIndicator = ChkDragIndicator.IsOn;
+        BtnInvertDrag.IsChecked = _settings.InvertDragX && _settings.InvertDragY;
+        CanvasView.DragInverted = _settings.InvertDragX || _settings.InvertDragY;
+        CanvasView.ShowDragIndicator = _settings.ShowDragIndicator;
+        _settings.Save();
+    }
+
+    private void OnInvertBothToggle(object sender, RoutedEventArgs e)
+    {
+        bool on = BtnInvertDrag.IsChecked == true;
+        ChkInvertX.IsChecked = on;
+        ChkInvertY.IsChecked = on;
+        ApplyDragOptions();
+    }
+
+    private void RebuildPresetButtons()
+    {
+        PresetGrid.Children.Clear();
+        PresetGrid.RowDefinitions.Clear();
+        int rows = (_settings.Presets.Count + 1) / 2;
+        for (int r = 0; r < rows; r++) PresetGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (int i = 0; i < _settings.Presets.Count; i++)
+        {
+            var p = _settings.Presets[i];
+            int idx = i;
+            var btn = new Button
+            {
+                Content = Loc.LocalizePresetName(p.Name),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                FontSize = 12,
+            };
+            ToolTipService.SetToolTip(btn, $"P:{p.Pan}° T:{p.Tilt}° R:{p.Roll}° Z:{p.Zoom / 100.0:F2}×");
+            btn.Click += (_, _) =>
+            {
+                if (!_coopMode) _hw.MoveTo(p.Pan, p.Tilt, p.Roll, p.Zoom, _settings.GimbalSmoothSpeed);
+            };
+            var menu = new MenuFlyout();
+            var mUpdate = new MenuFlyoutItem { Text = Loc.T("menu_preset_overwrite") };
+            mUpdate.Click += (_, _) =>
+            {
+                p.Pan = _axesState.Pan; p.Tilt = _axesState.Tilt; p.Roll = _axesState.Roll; p.Zoom = _axesState.Zoom;
+                _settings.Save(); RebuildPresetButtons();
+            };
+            var mDel = new MenuFlyoutItem { Text = Loc.T("menu_preset_delete") };
+            mDel.Click += (_, _) => { _settings.Presets.RemoveAt(idx); _settings.Save(); RebuildPresetButtons(); };
+            menu.Items.Add(mUpdate);
+            menu.Items.Add(mDel);
+            btn.ContextFlyout = menu;
+            Grid.SetRow(btn, i / 2);
+            Grid.SetColumn(btn, i % 2);
+            PresetGrid.Children.Add(btn);
+        }
+    }
+
+    private async void OnSavePresetClick(object sender, RoutedEventArgs e)
+    {
+        var tb = new TextBox { PlaceholderText = Loc.T("dlg_preset_placeholder"), Text = Loc.F("dlg_preset_default", _settings.Presets.Count + 1) };
+        var dlg = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = Loc.T("dlg_preset_title"),
+            Content = tb,
+            PrimaryButtonText = Loc.T("btn_save"),
+            CloseButtonText = Loc.T("btn_cancel"),
+            DefaultButton = ContentDialogButton.Primary,
+            RequestedTheme = ElementTheme.Dark,
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(tb.Text))
+        {
+            _settings.Presets.Add(new GimbalPreset
+            {
+                Name = tb.Text.Trim(), Pan = _axesState.Pan, Tilt = _axesState.Tilt, Roll = _axesState.Roll, Zoom = _axesState.Zoom,
+            });
+            _settings.Save();
+            RebuildPresetButtons();
+        }
+    }
+
+    private void OnProfileClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton tb && tb.Tag is string key)
+        {
+            _settings.Color.Profile = key;
+            _settings.Save();
+            SyncProfileButtons();
+        }
+    }
+
+    private void SyncProfileButtons()
+    {
+        ProfOff.IsChecked = _settings.Color.Profile == "off";
+        ProfDlog.IsChecked = _settings.Color.Profile == "dlog_m";
+        ProfHlg.IsChecked = _settings.Color.Profile == "hlg";
+        ProfLut.IsChecked = _settings.Color.Profile == "lut";
+    }
+
+    private async void OnLoadLutClick(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add(".cube");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            _color.LoadCubeLut(file.Path);
+            _settings.Color.LutPath = file.Path;
+            _settings.Color.Profile = "lut";
+            _settings.Save();
+            LutLabel.Text = file.Name;
+            SyncProfileButtons();
+            SetStatus(Loc.F("st_lut_loaded", file.Name), true);
+        }
+        catch (Exception ex) { SetStatus(Loc.F("st_lut_fail", ex.Message), true); }
+    }
+
+    private void OnResetColorClick(object sender, RoutedEventArgs e)
+    {
+        _settings.Color.Ev = 0; _settings.Color.Brightness = 0; _settings.Color.Contrast = 0;
+        _settings.Color.Saturation = 0; _settings.Color.Gamma = 1.0; _settings.Color.Temperature = 0;
+        _settings.Color.Tint = 0; _settings.Color.Sharpness = 0;
+        _settings.Save();
+        SlEv.SetValueSilent(0); SlBright.SetValueSilent(0); SlContrast.SetValueSilent(0);
+        SlSat.SetValueSilent(0); SlGamma.SetValueSilent(100); SlTemp.SetValueSilent(0);
+        SlTint.SetValueSilent(0); SlSharp.SetValueSilent(0);
+    }
+
+    private void OnGridComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || GridCombo.SelectedIndex < 0) return;
+        _settings.Monitor.GridMode = GridModes[GridCombo.SelectedIndex].Key;
+        _settings.Save();
+        CanvasView.SetMonitorSettings(_settings.Monitor);
+    }
+
+    private void OnCycleGridClick(object sender, RoutedEventArgs e)
+    {
+        int next = (GridCombo.SelectedIndex + 1) % GridModes.Length;
+        GridCombo.SelectedIndex = next;
+    }
+
+    private void OnMonitorToggled(object sender, RoutedEventArgs e) => ApplyMonitorUi();
+    private void OnMonitorClick(object sender, RoutedEventArgs e) => ApplyMonitorUi();
+    private void OnMonitorChanged(object sender, SelectionChangedEventArgs e) => ApplyMonitorUi();
+
+    private void ApplyMonitorUi()
+    {
+        if (_suppressUiEvents || ChkZebra == null || ChkFalseColor == null || ChkPeaking == null) return;
+        _settings.Monitor.ZebraEnabled = ChkZebra.IsOn;
+        _settings.Monitor.FalseColor = ChkFalseColor.IsOn;
+        _settings.Monitor.FocusPeaking = ChkPeaking.IsOn;
+        _settings.Monitor.PeakingColor = PeakingColorCombo.SelectedIndex switch { 1 => "green", 2 => "cyan", _ => "red" };
+        _settings.Monitor.ShowHistogram = ChkHist.IsChecked == true;
+        _settings.Monitor.ShowWaveform = ChkWave.IsChecked == true;
+        _settings.Monitor.ShowHud = ChkHud.IsChecked == true;
+        _settings.Save();
+        UpdateScopeStripVisibility();
+        CanvasView.SetMonitorSettings(_settings.Monitor);
+    }
+
+    private void UpdateScopeStripVisibility()
+    {
+        bool h = _settings.Monitor.ShowHistogram, w = _settings.Monitor.ShowWaveform;
+        HistBorder.Visibility = h ? Visibility.Visible : Visibility.Collapsed;
+        WaveBorder.Visibility = w ? Visibility.Visible : Visibility.Collapsed;
+        ScopeStrip.Visibility = (h || w) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnMirrorToggle(object sender, RoutedEventArgs e)
+    {
+        bool m = (ReferenceEquals(sender, PillMirror) ? PillMirror.IsChecked : BtnMirrorH.IsChecked) == true;
+        _settings.Color.MirrorH = m;
+        PillMirror.IsChecked = m;
+        BtnMirrorH.IsChecked = m;
+        _settings.Save();
+    }
+
+    private void OnFlipVToggle(object sender, RoutedEventArgs e)
+    {
+        _settings.Color.FlipV = BtnFlipV.IsChecked == true;
+        _settings.Save();
+    }
+
+    private void OnRotateClick(object sender, RoutedEventArgs e)
+    {
+        _settings.Color.RotateDeg = (_settings.Color.RotateDeg + 90) % 360;
+        BtnRotate.Content = Loc.F("btn_rotate", _settings.Color.RotateDeg);
+        _settings.Save();
+    }
+
+    private void OnBoxSelectToggle(object sender, RoutedEventArgs e)
+    {
+        if (_coopMode) SetCoopMode(false);
+        bool en = (ReferenceEquals(sender, PillBoxTrack) ? PillBoxTrack.IsChecked : BtnBoxSelect.IsChecked) == true;
+        CanvasView.BoxSelectMode = en;
+        PillBoxTrack.IsChecked = en;
+        BtnBoxSelect.IsChecked = en;
+    }
+
+    private void OnRoiSelected(NormRect rect)
+    {
+        if (_lastRawFrame == null) return;
+        if (_coopMode) SetCoopMode(false);
+        CanvasView.BoxSelectMode = false;
+        PillBoxTrack.IsChecked = false;
+        BtnBoxSelect.IsChecked = false;
+        using var pv = _color.Process(_lastRawFrame, _settings.Color, applyTransform: true);
+        if (_tracker.InitObjectRoi(pv, rect, _settings.Tracking.Algorithm))
+        {
+            _settings.Tracking.Mode = "object";
+            _settings.Tracking.Enabled = true;
+            BtnTrackFace.IsChecked = false;
+            TrackStatusLbl.Text = Loc.F("track_obj_locked", _settings.Tracking.Algorithm.ToUpperInvariant());
+            SetStatus(Loc.T("st_track_started"), true);
+        }
+        else SetStatus(Loc.T("st_track_fail"), true);
+    }
+
+    private void OnFaceTrackToggle(object sender, RoutedEventArgs e)
+    {
+        bool en = BtnTrackFace.IsChecked == true;
+        if (en)
+        {
+            if (_coopMode) SetCoopMode(false);
+            _tracker.Reset();
+            _settings.Tracking.Mode = "face";
+            _settings.Tracking.Enabled = true;
+            TrackStatusLbl.Text = Loc.T("track_face_on");
+        }
+        else StopTracking();
+    }
+
+    private void OnStopTrackingClick(object sender, RoutedEventArgs e) => StopTracking();
+
+    private void StopTracking()
+    {
+        _settings.Tracking.Enabled = false;
+        _tracker.Reset();
+        _hw.SetVelocity(pan: 0, tilt: 0, zoom: 0);
+        BtnTrackFace.IsChecked = false;
+        BtnBoxSelect.IsChecked = false;
+        PillBoxTrack.IsChecked = false;
+        CanvasView.BoxSelectMode = false;
+        TrackStatusLbl.Text = Loc.T("track_idle");
+    }
+
+    private void UpdateTrackStatusLabel(TrackResult tr)
+    {
+        TrackStatusLbl.Text = tr.State switch
+        {
+            "tracking" => Loc.F("track_fmt", tr.Label),
+            "lost" => Loc.F("track_fmt", tr.Label),
+            _ => Loc.T("track_idle"),
+        };
+    }
+
+    private void OnFramingClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton tb && tb.Tag is string f)
+        {
+            _settings.Tracking.Framing = f;
+            _settings.Save();
+            SyncFramingButtons();
+        }
+    }
+
+    private void SyncFramingButtons()
+    {
+        FrameLeft.IsChecked = _settings.Tracking.Framing == "left";
+        FrameCenter.IsChecked = _settings.Tracking.Framing == "center";
+        FrameRight.IsChecked = _settings.Tracking.Framing == "right";
+    }
+
+    private void OnTrackingConfigToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _settings.Tracking.AutoZoom = ChkAutoZoom.IsOn;
+        _settings.Save();
+    }
+
+    private void OnTrackingConfigChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        _settings.Tracking.Algorithm = AlgoCombo.SelectedIndex == 1 ? "kcf" : "csrt";
+        _settings.Save();
+    }
+
+    private void OnCoopToggle(object sender, RoutedEventArgs e)
+    {
+        bool on = (ReferenceEquals(sender, PillCoopTrack) ? PillCoopTrack.IsChecked : BtnCoopToggle.IsChecked) == true;
+        SetCoopMode(on);
+    }
+
+    private void SetCoopMode(bool enabled)
+    {
+        if (enabled) StopTracking();
+        _coopMode = enabled;
+        PillCoopTrack.IsChecked = enabled;
+        BtnCoopToggle.IsChecked = enabled;
+        BtnCoopToggle.Content = enabled ? Loc.T("btn_coop_off") : Loc.T("btn_coop_on");
+        CoopBanner.IsOpen = enabled;
+        SlPan.IsEnabled = !enabled;
+        SlTilt.IsEnabled = !enabled;
+        SlRoll.IsEnabled = !enabled;
+        JoystickPad.IsEnabled = !enabled;
+        var pose = _hw.SetPollMode(enabled);
+        OnPoseUpdated(pose);
+        SetStatus(enabled ? Loc.T("st_coop_on") : Loc.T("st_coop_off"), true);
+    }
+
+    private void OnAudioDeviceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents || AudioCombo.SelectedItem is not ComboBoxItem ci || ci.Tag is not string id) return;
+        _settings.PreferredAudioDevice = ci.Content?.ToString() ?? "";
+        _settings.Save();
+        ConnectAudioAsync(id);
+    }
+
+    private void OnMuteToggle(object sender, RoutedEventArgs e)
+    {
+        bool mute = ReferenceEquals(sender, PillMute) ? PillMute.IsChecked == true
+            : ReferenceEquals(sender, BtnAudioMute) ? BtnAudioMute.IsChecked == true
+            : PillMute.IsChecked != true;
+        _hw.SetAudioMute(mute);
+        SyncMuteButtons(mute);
+    }
+
+    private void SyncMuteButtons(bool muted)
+    {
+        PillMute.IsChecked = muted;
+        PillMuteText.Text = muted ? Loc.T("dock_mic_muted") : Loc.T("dock_mic_on");
+        PillMuteIcon.Glyph = muted ? "\uE74F" : "\uE720";
+        BtnAudioMute.IsChecked = muted;
+    }
+
+    private void OnVcamToggle(object sender, RoutedEventArgs e)
+    {
+        bool want = (ReferenceEquals(sender, PillVcam) ? PillVcam.IsChecked : BtnVcam.IsChecked) == true;
+        if (want)
+        {
+            int w = _lastRawFrame?.Cols ?? _settings.PreferredWidth;
+            int h = _lastRawFrame?.Rows ?? _settings.PreferredHeight;
+            var (ok, msg) = _vcam.Start(w, h, _settings.PreferredFps);
+            BtnVcam.IsChecked = ok; PillVcam.IsChecked = ok;
+            BtnVcam.Content = ok ? Loc.T("btn_vcam_off") : Loc.T("btn_vcam_on");
+            SetStatus(ok ? Loc.F("st_vcam_on", msg) : msg, true);
+        }
+        else
+        {
+            _vcam.Stop();
+            BtnVcam.IsChecked = false; PillVcam.IsChecked = false;
+            BtnVcam.Content = Loc.T("btn_vcam_on");
+            SetStatus(Loc.T("st_vcam_off"), true);
+        }
+    }
+
+    private void OnCycleTimerClick(object sender, RoutedEventArgs e)
+    {
+        int next = _settings.Recording.SnapshotTimerSec switch { 0 => 3, 3 => 5, 5 => 10, _ => 0 };
+        _settings.Recording.SnapshotTimerSec = next;
+        _settings.Save();
+        SyncTimerButton(next);
+        _suppressUiEvents = true;
+        SnapTimerCombo.SelectedIndex = next switch { 3 => 1, 5 => 2, 10 => 3, _ => 0 };
+        _suppressUiEvents = false;
+    }
+
+    private void OnSnapTimerComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressUiEvents) return;
+        int sec = SnapTimerCombo.SelectedIndex switch { 1 => 3, 2 => 5, 3 => 10, _ => 0 };
+        _settings.Recording.SnapshotTimerSec = sec;
+        _settings.Save();
+        SyncTimerButton(sec);
+    }
+
+    private void SyncTimerButton(int sec)
+    {
+        PillTimer.IsChecked = sec > 0;
+        PillTimer.Content = sec > 0 ? Loc.F("dock_timer_on", sec) : Loc.T("dock_timer_off");
+    }
+
+    private void OnIgnoreComboWheel(object sender, PointerRoutedEventArgs e) => e.Handled = true;
+
+    private void OnOutputToggled(object sender, RoutedEventArgs e) => SaveOutputUi();
+    private void OnOutputConfigChanged(object sender, SelectionChangedEventArgs e) => SaveOutputUi();
+    private void OnDirTextChanged(object sender, TextChangedEventArgs e) => SaveOutputUi();
+
+    private void SaveOutputUi()
+    {
+        if (_suppressUiEvents || RecDirEdit == null || SnapDirEdit == null || ChkRecColor == null || ChkRecAudio == null) return;
+        _settings.Recording.RecordDir = RecDirEdit.Text.Trim();
+        _settings.Recording.SnapshotDir = SnapDirEdit.Text.Trim();
+        _settings.Recording.Container = RecContainerCombo.SelectedIndex == 1 ? "mkv" : "mp4";
+        _settings.Recording.SnapshotFormat = SnapFmtCombo.SelectedIndex == 1 ? "jpg" : "png";
+        _settings.Recording.ApplyColorToRecord = ChkRecColor.IsOn;
+        _settings.Recording.RecordAudio = ChkRecAudio.IsOn;
+        _settings.Save();
+    }
+
+    private async void OnBrowseRecordDir(object sender, RoutedEventArgs e)
+    {
+        var path = await PickFolderAsync();
+        if (path != null) RecDirEdit.Text = path;
+    }
+
+    private async void OnBrowseSnapDir(object sender, RoutedEventArgs e)
+    {
+        var path = await PickFolderAsync();
+        if (path != null) SnapDirEdit.Text = path;
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    private void OnOpenRecordDir(object sender, RoutedEventArgs e) => OpenFolder(RecDirEdit.Text);
+    private void OnOpenSnapDir(object sender, RoutedEventArgs e) => OpenFolder(SnapDirEdit.Text);
+
+    private static void OpenFolder(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path)) Directory.CreateDirectory(path);
+            Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch { }
+    }
+}

@@ -1,0 +1,32 @@
+<UserControl
+    x:Class="OsmoMimo.WinUI.Controls.StudioSlider"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Spacing="1" Background="Transparent" DoubleTapped="OnResetDoubleTapped">
+        <Grid Background="Transparent" DoubleTapped="OnResetDoubleTapped">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="TitleText"
+                       Grid.Column="0"
+                       FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       VerticalAlignment="Center"
+                       DoubleTapped="OnResetDoubleTapped" />
+            <Border Grid.Column="1" Style="{StaticResource FluentReadoutBadgeStyle}" DoubleTapped="OnResetDoubleTapped">
+                <TextBlock x:Name="BadgeText" Style="{StaticResource FluentReadoutTextStyle}" />
+            </Border>
+        </Grid>
+        <Slider x:Name="InnerSlider"
+                Minimum="0"
+                Maximum="100"
+                StepFrequency="1"
+                SnapsTo="StepValues"
+                ValueChanged="OnInnerValueChanged"
+                DoubleTapped="OnResetDoubleTapped"
+                PointerPressed="OnSliderPointerPressed"
+                PointerReleased="OnSliderPointerReleased"
+                PointerCaptureLost="OnSliderPointerReleased" />
+    </StackPanel>
+</UserControl>
