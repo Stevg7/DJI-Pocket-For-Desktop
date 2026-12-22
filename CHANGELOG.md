@@ -4,6 +4,13 @@
 
 ---
 
+## [Unreleased]
+
+### 文档 (Docs)
+- 新增英文版自述文件 [README.en.md](README.en.md)，并在中英文 README 顶部加入互相切换链接。
+
+---
+
 ## [1.2.0] - 2026-12-22
 
 ### 变更 (Changed)

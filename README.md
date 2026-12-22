@@ -1,5 +1,7 @@
 # DJI Pocket For Desktop
 
+**简体中文** | [English](README.en.md)
+
 原生 **Windows WinUI 3 (.NET 8)** 桌面控台，用于监看与控制 **DJI Osmo Pocket 系列相机**（融合 DJI Mimo 交互体验与 OBS 专业监看 / 录制 / 虚拟摄像头能力）。
 
 - **作者**：Kura
