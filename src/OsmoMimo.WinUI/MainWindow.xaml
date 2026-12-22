@@ -112,7 +112,7 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <FontIcon Glyph="&#xE722;" Style="{StaticResource FluentIconStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="2,0,4,0" />
-                    <DropDownButton x:Name="ResBtn" MinWidth="172" HorizontalContentAlignment="Left" Content="选择分辨率">
+                    <DropDownButton x:Name="ResBtn" MinWidth="198" HorizontalContentAlignment="Left" Content="选择分辨率">
                         <DropDownButton.Flyout>
                             <MenuFlyout x:Name="ResFlyout" Placement="BottomEdgeAlignedLeft" />
                         </DropDownButton.Flyout>
@@ -443,7 +443,7 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <TextBlock x:Name="LutLabel" Grid.Column="0" Text="未加载 .cube LUT" Style="{StaticResource FluentSubtleCaptionStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                        <Button x:Name="BtnLoadLut" Grid.Column="1" Content="加载 .cube…" Padding="10,4" Click="OnLoadLutClick" />
+                                        <Button x:Name="BtnLoadLut" Grid.Column="1" Content="加载 .cube" MinWidth="112" Padding="14,5" HorizontalContentAlignment="Center" Click="OnLoadLutClick" />
                                     </Grid>
                                     <controls:StudioSlider x:Name="SlLutInt" />
                                 </StackPanel>
@@ -539,7 +539,6 @@
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
                                     <TextBlock x:Name="SecPcTrack" Text="电脑端物体追踪" Style="{StaticResource FluentSectionHeaderStyle}" />
-                                    <TextBlock x:Name="DescPcTrack" Text="在画面上拖拽框选任意目标（或按住 Shift + 左键拖拽），平滑驱动实体云台跟拍，Esc 取消。" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="10,6">
                                         <TextBlock x:Name="TrackStatusLbl" Text="状态：待命" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </Border>
@@ -606,7 +605,7 @@
                         <StackPanel Padding="10,10,10,14" Spacing="8">
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecAudio" Text="音频监看（支持直连 DJI Mic 系列）" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <TextBlock x:Name="SecAudio" Text="音频监看" Style="{StaticResource FluentSectionHeaderStyle}" />
                                     <ComboBox x:Name="AudioCombo" HorizontalAlignment="Stretch" SelectionChanged="OnAudioDeviceChanged" PointerWheelChanged="OnIgnoreComboWheel" />
                                     <controls:AudioMeterControl x:Name="AudioMeter" />
                                     <Grid ColumnSpacing="8">
@@ -622,7 +621,7 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecRecord" Text="本地视频录制（FFmpeg H.264 / AAC）" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <TextBlock x:Name="SecRecord" Text="本地视频录制" Style="{StaticResource FluentSectionHeaderStyle}" />
                                     <Grid ColumnSpacing="5">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -691,7 +690,7 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecVcam" Text="虚拟摄像头输出（OBS 共享内存直写）" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <TextBlock x:Name="SecVcam" Text="虚拟摄像头输出" Style="{StaticResource FluentSectionHeaderStyle}" />
                                     <TextBlock x:Name="DescVcam" Text="将调色、LUT、翻转后的实时画面直接输出至 OBS Virtual Camera，供会议、直播软件调用。" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     <ToggleButton x:Name="BtnVcam" Content="开启虚拟摄像头输出" HorizontalAlignment="Stretch" Click="OnVcamToggle" />
                                 </StackPanel>
@@ -748,10 +747,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock x:Name="LblCaps" Text="能力自检" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <TextBlock x:Name="DescCaps" Text="查看当前相机固件开放的 UVC / UAC 硬件能力矩阵" Style="{StaticResource FluentSubtleCaptionStyle}" />
-                                        </StackPanel>
+                                        <TextBlock x:Name="LblCaps" Grid.Column="0" Text="能力自检" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <Button x:Name="BtnCaps" Grid.Column="1" VerticalAlignment="Center" Click="OnCapsClick">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon Glyph="&#xE9D9;" FontSize="12" />
@@ -767,10 +763,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock x:Name="LblRescan" Text="重新扫描设备" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <TextBlock x:Name="DescRescan" Text="热插拔或切换 Webcam 模式后可手动重新枚举" Style="{StaticResource FluentSubtleCaptionStyle}" />
-                                        </StackPanel>
+                                        <TextBlock x:Name="LblRescan" Grid.Column="0" Text="重新扫描设备" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <Button x:Name="BtnRescanSettings" Grid.Column="1" VerticalAlignment="Center" Click="OnReconnectClick">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon Glyph="&#xE72C;" FontSize="12" />
@@ -786,10 +779,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock x:Name="LblCfgDir" Text="配置与日志目录" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <TextBlock x:Name="DescCfgDir" Text="打开 settings.json、更新日志与诊断文件所在位置" Style="{StaticResource FluentSubtleCaptionStyle}" />
-                                        </StackPanel>
+                                        <TextBlock x:Name="LblCfgDir" Grid.Column="0" Text="配置与日志目录" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <Button x:Name="BtnOpenCfgDir" Grid.Column="1" VerticalAlignment="Center" Click="OnOpenConfigDir">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon Glyph="&#xE8B7;" FontSize="12" />
@@ -821,24 +811,7 @@
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock x:Name="LblAutoStart" Text="开机自动启动（占位）" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                            <TextBlock x:Name="DescAutoStart" Text="后续版本支持" Style="{StaticResource FluentSubtleCaptionStyle}" />
-                                        </StackPanel>
-                                        <ToggleSwitch Grid.Column="1" IsEnabled="False" Style="{StaticResource FluentCompactToggleSwitch}" />
-                                    </Grid>
-
-                                    <Border Style="{StaticResource FluentDividerStyle}" />
-
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Spacing="2">
-                                            <TextBlock x:Name="LblResetAll" Text="重置全部设置" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                            <TextBlock x:Name="DescResetAll" Text="恢复默认参数与机位预设（不影响录制文件）" Style="{StaticResource FluentSubtleCaptionStyle}" />
-                                        </StackPanel>
+                                        <TextBlock x:Name="LblResetAll" Grid.Column="0" Text="重置全部设置" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <Button x:Name="BtnResetAll" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource FluentDangerButtonStyle}" Content="重置" Click="OnResetAllSettingsClick" />
                                     </Grid>
                                 </StackPanel>
@@ -846,20 +819,18 @@
 
                             <!-- About Card -->
                             <Border Style="{StaticResource FluentCardStyle}">
-                                <Grid ColumnSpacing="8">
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Image Grid.Column="0" Source="ms-appx:///Assets/app_icon.png" Width="36" Height="36" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                         <TextBlock Text="DJI Pocket For Desktop" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                        <TextBlock x:Name="SettingsAboutSub" Text="版本 1.2.0 · 作者 Kura" Style="{StaticResource FluentSubtleCaptionStyle}" />
+                                        <TextBlock x:Name="SettingsAboutSub" Text="版本 1.3.0 · 作者 Kura" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     </StackPanel>
-                                    <Button x:Name="BtnChangelog" Grid.Column="2" VerticalAlignment="Center" Content="更新日志" Padding="10,5" FontSize="12" Click="OnChangelogClick" />
-                                    <Button x:Name="BtnAbout" Grid.Column="3" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Content="关于" Padding="14,5" Click="OnAboutClick" />
+                                    <Button x:Name="BtnAbout" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Content="关于" Padding="14,5" Click="OnAboutClick" />
                                 </Grid>
                             </Border>
                         </StackPanel>

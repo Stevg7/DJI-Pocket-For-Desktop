@@ -4,7 +4,37 @@
 
 ---
 
-## [Unreleased]
+## [1.3.0] - 2026-12-22
+
+### 新增 (Added)
+- **Windows `.msi` 安装包打包方案**（`installer/Package.wxs`、`installer/build_msi.ps1`）：基于 WiX Toolset v5 构建 x64 独立 `.msi` 安装程序（包含 .NET 8 运行时与 Windows App Runtime 1.8 自包含文件、开始菜单与桌面快捷方式、图标与卸载支持）。
+- **安装包代码签名与视觉品牌化**：
+  - 新增 `installer/new_dev_cert.ps1` 创建 `CN=Kura, O=DJI Pocket For Desktop` 代码签名证书（SHA-256 / RSA-3072），并在构建时使用 `signtool.exe` + DigiCert RFC 3161 时间戳为 `OsmoMimo.exe`、`OsmoMimo.dll`、`OsmoMimo.Core.dll` 及 `.msi` 安装包签名（导出公钥 `.cer` 供本地信任）。
+  - 为安装向导添加基于项目 Logo 与 Osmo Teal 主题色生成的 `installer/banner.bmp`（顶部横幅）与 `installer/dialog.bmp`（欢迎页/完成页）。
+- **安装版配置目录自适应**：`AppSettings.ResolveConfigFile()` 在安装于 `Program Files` 等只读目录时，自动回退到 `%LocalAppData%\DJI Pocket For Desktop\config\settings.json`，确保配置、诊断包与崩溃日志可正常写入（开发/仓库模式仍保持使用根目录 `config/settings.json`）。
+
+### 优化 (Changed)
+- **分辨率下拉框完整显示方向**：由 `(横)` / `(竖)` 调整为完整表述 `(横屏)` / `(竖屏)`（对应语言同步使用完整表述），并将顶部 `ResBtn` 最小宽度由 `172` 放宽至 `198`。
+
+---
+
+## [1.2.2] - 2026-12-22
+
+### 优化 (Changed)
+- 将未连接占位提示与底部状态提示中的 `Webcam 模式` / `「Webcam / 摄像头」` 统一改为 `网络摄像头`（繁中改为 `網路攝影機`，日文改为 `ウェブカメラ`）。
+- 放宽 **画面 → 色彩还原与 3D LUT** 中 `加载 .cube` 按钮宽度（`MinWidth="112"`、`Padding="14,5"`）并去掉末尾省略号，完整显示按钮文字（四语言同步）。
+
+---
+
+## [1.2.1] - 2026-12-22
+
+### 优化与精简 (Changed / Removed)
+- 精简界面文案与布局（四语言同步）：
+  - **设置 → 目标机型**：移除 `Osmo Pocket 3` 后的 `（实机已验证）` 与 `Osmo Pocket 2` 后的 `（HDMI 采集卡）` 后缀。
+  - **设置 → 设备与诊断 / 常规设置 / 关于**：移除 `能力自检`、`重新扫描设备`、`配置与日志目录`、`重置全部设置` 的副标题说明；移除 `开机自动启动（占位）` 整行及分割线；移除关于卡片中的 **更新日志** 按钮（点击 **关于** 弹窗中的版本号仍可查看）。
+  - **输出页**：精简卡片标题为 `音频监看`、`本地视频录制`、`虚拟摄像头输出`（移除括号内技术后缀）。
+  - **追踪页**：移除 `电脑端物体追踪` 标题下方的操作说明文字。
+  - **云台页**：精简变焦滑块标题为 `变焦 Zoom`（移除 `（上限 4.0×）` 后缀）。
 
 ### 文档 (Docs)
 - 新增英文版自述文件 [README.en.md](README.en.md)，并在中英文 README 顶部加入互相切换链接。

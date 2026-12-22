@@ -288,7 +288,7 @@ public sealed partial class MainWindow
         SlPan.SetTitle(Loc.T("sl_pan"));
         SlTilt.SetTitle(Loc.T("sl_tilt"));
         SlRoll.SetTitle(Loc.T("sl_roll"));
-        SlZoom.SetTitle(Loc.F("sl_zoom", SlZoom.Maximum / 100.0));
+        SlZoom.SetTitle(Loc.T("sl_zoom"));
         SlSpeed.SetTitle(Loc.T("sl_speed"));
         LblDragInvert.Text = Loc.T("lbl_drag_invert");
         ChkInvertX.Content = Loc.T("btn_invert_h");
@@ -335,7 +335,6 @@ public sealed partial class MainWindow
 
         // Tracking tab
         SecPcTrack.Text = Loc.T("sec_pc_track");
-        DescPcTrack.Text = Loc.T("desc_pc_track");
         if (!_settings.Tracking.Enabled) TrackStatusLbl.Text = Loc.T("track_idle");
         BtnBoxSelect.Content = Loc.T("btn_box_select");
         BtnTrackFace.Content = Loc.T("btn_lock_face");
@@ -385,23 +384,16 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(BtnRefreshDevices, Loc.T("btn_refresh"));
         SecDiag.Text = Loc.T("sec_diag");
         LblCaps.Text = Loc.T("lbl_caps");
-        DescCaps.Text = Loc.T("desc_caps");
         TxtBtnCaps.Text = Loc.T("btn_view");
         LblRescan.Text = Loc.T("lbl_rescan");
-        DescRescan.Text = Loc.T("desc_rescan");
         TxtBtnScan.Text = Loc.T("btn_scan");
         LblCfgDir.Text = Loc.T("lbl_cfg_dir");
-        DescCfgDir.Text = Loc.T("desc_cfg_dir");
         TxtBtnOpenCfg.Text = Loc.T("btn_open");
         SecGeneral.Text = Loc.T("sec_general");
         LblLanguage.Text = Loc.T("lbl_language");
-        LblAutoStart.Text = Loc.T("lbl_autostart");
-        DescAutoStart.Text = Loc.T("desc_autostart");
         LblResetAll.Text = Loc.T("lbl_reset_all");
-        DescResetAll.Text = Loc.T("desc_reset_all");
         BtnResetAll.Content = Loc.T("btn_reset");
         SettingsAboutSub.Text = Loc.F("settings_about_sub", AppInfo.Version, AppInfo.Author);
-        BtnChangelog.Content = Loc.T("btn_changelog");
         BtnAbout.Content = Loc.T("btn_about");
 
         // Re-localize ComboBox items while preserving selection

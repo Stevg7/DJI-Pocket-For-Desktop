@@ -1,0 +1,104 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="DJI Pocket For Desktop"
+           Manufacturer="Kura"
+           Version="$(var.AppVersion)"
+           UpgradeCode="7B2C1B8A-4D7E-4C1A-9F52-88D3E6C1A420"
+           Scope="perMachine"
+           Language="2052"
+           Codepage="65001"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="DJI Pocket For Desktop Installer (x64)"
+                        Manufacturer="Kura"
+                        Keywords="DJI,Osmo,Pocket,Webcam,WinUI3" />
+
+    <MajorUpgrade DowngradeErrorMessage="已安装更高版本的 [ProductName]，请先卸载后再安装此版本。"
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.PublishDir)\Assets\app_icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Stevg7/DJI-Pocket-For-Desktop" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+
+    <!-- Optional launch after install -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="安装完成后启动 DJI Pocket For Desktop" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#MainExe]" />
+    <CustomAction Id="LaunchApplication"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixShellExec"
+                  Impersonate="yes" />
+
+    <ui:WixUI Id="WixUI_InstallDir" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.BannerBmp)" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.DialogBmp)" />
+
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="DJI Pocket For Desktop" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="DJI Pocket For Desktop" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Feature Id="MainFeature" Title="DJI Pocket For Desktop" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="PublishedFiles" />
+      <ComponentRef Id="MainExeComponent" />
+      <ComponentRef Id="ShortcutsComponent" />
+    </Feature>
+
+    <ComponentGroup Id="PublishedFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\OsmoMimo.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Component Id="MainExeComponent" Directory="INSTALLFOLDER" Guid="E1A4C520-92B4-4F2B-8D9A-50C38A104120">
+      <File Id="MainExe" Source="$(var.PublishDir)\OsmoMimo.exe" KeyPath="yes" />
+    </Component>
+
+    <Component Id="ShortcutsComponent" Directory="AppMenuFolder" Guid="A4C87B12-1E3A-49D0-B2D7-66F1E9A02341">
+      <Shortcut Id="StartMenuShortcut"
+                Name="DJI Pocket For Desktop"
+                Description="DJI Pocket For Desktop"
+                Target="[#MainExe]"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <Shortcut Id="DesktopShortcut"
+                Directory="DesktopFolder"
+                Name="DJI Pocket For Desktop"
+                Description="DJI Pocket For Desktop"
+                Target="[#MainExe]"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <Shortcut Id="UninstallShortcut"
+                Name="卸载 DJI Pocket For Desktop"
+                Description="卸载 DJI Pocket For Desktop"
+                Target="[System64Folder]msiexec.exe"
+                Arguments="/x [ProductCode]" />
+      <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />
+      <RegistryValue Root="HKCU"
+                     Key="Software\Kura\DJIPocketForDesktop"
+                     Name="installed"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

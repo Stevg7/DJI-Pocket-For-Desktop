@@ -315,7 +315,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         SlPan.Configure("平移 Pan", -35, 215, 0, v => $"{v}°", 0, customReset: true);
         SlTilt.Configure("俯仰 Tilt", -90, 90, 0, v => $"{v}°", 0, customReset: true);
         SlRoll.Configure("滚转 Roll", -30, 30, 0, v => $"{v}°", 0, customReset: true);
-        SlZoom.Configure("变焦 Zoom（上限 4.0×）", 100, 400, 100, v => $"{v / 100.0:F2}×", 100, customReset: true);
+        SlZoom.Configure("变焦 Zoom", 100, 400, 100, v => $"{v / 100.0:F2}×", 100, customReset: true);
         SlZoom.WheelStepOverride = 30;
         SlSpeed.Configure("操控速度 (摇杆/按键)", 15, 160, (int)Math.Round(_settings.GimbalSpeed), v => $"{v}°/s", 65);
 
@@ -634,7 +634,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
     }
 
     private static string FormatResItemText(int w, int h, bool vertical)
-        => $"{FormatResTag(w, h)}  {w}×{h} ({(vertical ? Loc.T("orient_port") : Loc.T("orient_land"))})";
+        => $"{FormatResTag(w, h)}  {w}×{h} ({(vertical ? Loc.T("orient_port_full") : Loc.T("orient_land_full"))})";
 
     private void SyncResMenuChecks()
     {
@@ -664,7 +664,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         var (mn, mx, cur, pose) = _hw.SetZoomMax(maxZ);
         SlZoom.SetRangeSilent(mn, mx);
         SlZoom.SetValueSilent(cur);
-        SlZoom.SetTitle(Loc.F("sl_zoom", mx / 100.0));
+        SlZoom.SetTitle(Loc.T("sl_zoom"));
         UpdatePoseReadout(pose);
     }
 

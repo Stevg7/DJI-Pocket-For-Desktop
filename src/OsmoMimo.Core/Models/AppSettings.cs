@@ -240,7 +240,7 @@ public sealed class AppSettings
 
     public static string ResolveConfigFile()
     {
-        // Walk upwards from app base directory to find project root config/settings.json
+        // 1. Dev / portable repo mode: walk upwards from app base directory to find project root config/settings.json
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (int i = 0; i < 8 && dir != null; i++)
         {
@@ -251,6 +251,10 @@ public sealed class AppSettings
                 return candidate;
             dir = dir.Parent;
         }
+        // 2. Installed mode (e.g. C:\Program Files\DJI Pocket For Desktop\): store writable config in %LocalAppData%
+        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localData))
+            return Path.Combine(localData, "DJI Pocket For Desktop", "config", "settings.json");
         return Path.Combine(AppContext.BaseDirectory, "config", "settings.json");
     }
 
