@@ -97,6 +97,49 @@ public sealed class MonitorSettings
 
     [JsonPropertyName("show_hud")]
     public bool ShowHud { get; set; } = true;
+
+    [JsonPropertyName("hud_stream_info")]
+    public bool ShowHudStreamInfo { get; set; } = true;
+
+    [JsonPropertyName("hud_mode_spec")]
+    public bool ShowHudModeSpec { get; set; } = true;
+
+    [JsonPropertyName("hud_cam_params")]
+    public bool ShowHudCamParams { get; set; } = true;
+
+    [JsonPropertyName("hud_gimbal")]
+    public bool ShowHudGimbal { get; set; } = true;
+
+    [JsonPropertyName("hud_battery")]
+    public bool ShowHudBattery { get; set; } = true;
+
+    [JsonPropertyName("hud_storage")]
+    public bool ShowHudStorage { get; set; } = false;
+
+    [JsonPropertyName("hud_track")]
+    public bool ShowHudTrack { get; set; } = true;
+
+    // Corner placement for each HUD item: "off" | "tl" | "tr" | "bl" | "br"
+    [JsonPropertyName("hud_pos_stream_info")]
+    public string HudPosStreamInfo { get; set; } = "br";
+
+    [JsonPropertyName("hud_pos_mode_spec")]
+    public string HudPosModeSpec { get; set; } = "tl";
+
+    [JsonPropertyName("hud_pos_cam_params")]
+    public string HudPosCamParams { get; set; } = "br";
+
+    [JsonPropertyName("hud_pos_gimbal")]
+    public string HudPosGimbal { get; set; } = "bl";
+
+    [JsonPropertyName("hud_pos_battery")]
+    public string HudPosBattery { get; set; } = "tr";
+
+    [JsonPropertyName("hud_pos_storage")]
+    public string HudPosStorage { get; set; } = "off";
+
+    [JsonPropertyName("hud_pos_track")]
+    public string HudPosTrack { get; set; } = "bl";
 }
 
 public sealed class TrackingSettings
@@ -198,6 +241,9 @@ public sealed class AppSettings
 
     [JsonPropertyName("joystick_expanded")]
     public bool JoystickExpanded { get; set; } = false;
+
+    [JsonPropertyName("expanded_cards")]
+    public Dictionary<string, bool> ExpandedCards { get; set; } = new();
 
     [JsonPropertyName("invert_drag_x")]
     public bool InvertDragX { get; set; } = false;

@@ -41,15 +41,21 @@ public sealed class Pocket3WifiService : IDisposable
 
     private sealed class AlbumJob
     {
-        public string Kind = ""; // "enter_list" | "page" | "exit"
+        public string Kind = ""; // "enter_list" | "page" | "exit" | "delete"
         public uint Cursor;
+        public uint DeleteHandle;
+        public string FileName = "";
         public TaskCompletionSource<Pocket3MediaPage> Tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<(bool Ok, bool NeedsVerify, string Message)>? DeleteTcs;
     }
 
     private volatile bool _albumMode;
     private volatile bool _liveViewEnabled;
     private volatile bool _collectingManifest;
     private List<byte[]>? _manifestPayloads;
+    private volatile bool _waitingDeleteReply;
+    private byte[]? _deleteReplyPayload;
+    private uint _deleteCounter = 1;
     private int _last020CReply = -1;
     private string _cameraIp = DefaultCameraIp;
 
@@ -82,6 +88,9 @@ public sealed class Pocket3WifiService : IDisposable
     private int _loggedTrackBoxCount;
     private int _loggedSendErrCount;
     private int _logged0081Count;
+    private int _lastGimbalModeByte = -1;
+    private int _lastZoomPos = -1;
+    private int _lastZoomMaxPos = -1;
 
     // Continuous yaw unwrapper
     private bool _hasLastYaw;
@@ -285,11 +294,14 @@ public sealed class Pocket3WifiService : IDisposable
             Log("已发送 H.264 实时图传启动序列 (01/01 + 09/A8)");
         }
 
-        // 8. Queue 00/99 readback subscriptions + one-shot Pro state query (never polled)
+        // 8. Queue 00/99 readback subscriptions + one-shot 02/8E GET queries (never polled)
         foreach (var prop in Pocket3WifiCommands.CoreReadbackProperties)
             _cmdQueue.Enqueue(Pocket3WifiCommands.SubscribeProperty(prop, _propTxId++));
         _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0000, "Pro 状态"));
-        Log($"已入队 {Pocket3WifiCommands.CoreReadbackProperties.Length} 个 00/99 参数订阅 + 1 次 Pro 状态查询");
+        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x000F, "ISO 上限"));
+        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0020, "声道"));
+        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x003B, "产品展示"));
+        Log($"已入队 {Pocket3WifiCommands.CoreReadbackProperties.Length} 个 00/99 参数订阅 + 4 次 02/8E 单次状态查询");
 
         _connected = true;
         _running = true;
@@ -384,7 +396,10 @@ public sealed class Pocket3WifiService : IDisposable
         _running = false;
         _connected = false;
         while (_albumJobs.TryDequeue(out var pending))
+        {
             pending.Tcs.TrySetResult(new Pocket3MediaPage(new List<Pocket3MediaItem>(), false, null, "已断开连接"));
+            pending.DeleteTcs?.TrySetResult((false, false, "已断开连接"));
+        }
         try { _pumpThread?.Join(1500); } catch { }
         _pumpThread = null;
 
@@ -539,6 +554,11 @@ public sealed class Pocket3WifiService : IDisposable
     {
         try
         {
+            if (job.Kind == "delete")
+            {
+                ExecuteDeleteOnPump(job, freq);
+                return;
+            }
             if (job.Kind == "exit")
             {
                 _albumMode = false;
@@ -825,6 +845,18 @@ public sealed class Pocket3WifiService : IDisposable
                             bool noisy = name is "cam_audio_status_v2" or "timecode_info" or "cam_lens_state";
                             if (firstSeen || !noisy)
                                 Log($"[00/99] {name} = {Convert.ToHexString(val)}");
+                            if (name == "cam_lens_state" && val.Length >= 16)
+                            {
+                                ushort zMin = BinaryPrimitives.ReadUInt16LittleEndian(val.AsSpan(10, 2));
+                                ushort zMax = BinaryPrimitives.ReadUInt16LittleEndian(val.AsSpan(12, 2));
+                                ushort zCur = BinaryPrimitives.ReadUInt16LittleEndian(val.AsSpan(14, 2));
+                                if (zMin > 0 && (Math.Abs(zCur - _lastZoomPos) >= 2 || zMax != _lastZoomMaxPos))
+                                {
+                                    _lastZoomPos = zCur;
+                                    _lastZoomMaxPos = zMax;
+                                    Log($"[ZOOM] pos={zCur} min={zMin} max={zMax} ({zCur / (double)zMin:F2}× / max {zMax / (double)zMin:F2}×)");
+                                }
+                            }
                         }
                     }
                 }
@@ -832,6 +864,11 @@ public sealed class Pocket3WifiService : IDisposable
                 {
                     if (_collectingManifest && _manifestPayloads != null)
                         _manifestPayloads.Add(f.Payload);
+                }
+                else if (f.CommandSet == 0x00 && f.CommandId == 0x28)
+                {
+                    if (_waitingDeleteReply) _deleteReplyPayload = f.Payload;
+                    Log($"[RX] 00/28 fl=0x{f.Flags:X2} id=0x{f.Id:X4} pl={Convert.ToHexString(f.Payload)}");
                 }
                 else if (f.CommandSet == 0x02 && f.CommandId == 0x0C)
                 {
@@ -903,7 +940,18 @@ public sealed class Pocket3WifiService : IDisposable
                         _state.RollDeg = roll;
                         _state.YawDeg = yaw;
                         _state.YawContinuousDeg = _yawContinuous;
-                        if (f.Payload.Length > 6) _state.GimbalModeByte = f.Payload[6];
+                        if (f.Payload.Length > 6)
+                        {
+                            byte gm = f.Payload[6];
+                            _state.GimbalModeByte = gm;
+                            if (gm != _lastGimbalModeByte)
+                            {
+                                int prevGm = _lastGimbalModeByte;
+                                _lastGimbalModeByte = gm;
+                                byte lf = f.Payload.Length > 10 ? f.Payload[10] : (byte)0;
+                                Log($"[04/05] gimbalModeByte {(prevGm < 0 ? "init" : $"0x{prevGm:X2}")} -> 0x{gm:X2} (limitFlags=0x{lf:X2})");
+                            }
+                        }
                         if (f.Payload.Length > 10) _state.GimbalLimitFlags = f.Payload[10];
                     }
                 }
@@ -951,14 +999,41 @@ public sealed class Pocket3WifiService : IDisposable
                     Log($"[RX] 02/A5 state={st} pl={Convert.ToHexString(f.Payload)}");
                 }
                 else if (f.CommandSet == 0x02 && f.CommandId == 0x8E && f.Payload.Length >= 7
-                    && f.Payload[0] == 0x00 && f.Payload[1] == 0x00 && f.Payload[2] == 0x01
-                    && f.Payload[3] == 0x00 && f.Payload[4] == 0x00 && f.Payload[5] == 0x01)
+                    && f.Payload[0] == 0x00 && f.Payload[1] == 0x00 && f.Payload[2] == 0x01)
                 {
-                    bool proOn = f.Payload[6] == 0x01;
-                    lock (_stateLock) _state.ProModeEnabled = proOn;
-                    Log($"[RX] 02/8E Pro 状态 = {(proOn ? "开" : "关")} pl={Convert.ToHexString(f.Payload)}");
+                    ushort pid = BinaryPrimitives.ReadUInt16LittleEndian(f.Payload.AsSpan(3, 2));
+                    byte vlen = f.Payload[5];
+                    string rawHex = Convert.ToHexString(f.Payload);
+                    if (pid == 0x0000 && vlen >= 1)
+                    {
+                        bool proOn = f.Payload[6] == 0x01;
+                        lock (_stateLock) _state.ProModeEnabled = proOn;
+                        Log($"[RX] 02/8E Pro 状态 = {(proOn ? "开" : "关")} pl={rawHex}");
+                    }
+                    else if (pid == 0x000F && vlen >= 1)
+                    {
+                        byte code = f.Payload[6];
+                        lock (_stateLock) _state.IsoMaxCode = code;
+                        Log($"[RX] 02/8E ISO 上限 = 0x{code:X2} pl={rawHex}");
+                    }
+                    else if (pid == 0x0020 && vlen >= 1)
+                    {
+                        string? mode = f.Payload[6] switch { 0x01 => "mono", 0x02 => "stereo", _ => null };
+                        if (mode != null) lock (_stateLock) _state.AudioChannelMode = mode;
+                        Log($"[RX] 02/8E 声道 = {mode ?? $"0x{f.Payload[6]:X2}"} pl={rawHex}");
+                    }
+                    else if (pid == 0x003B && vlen >= 1)
+                    {
+                        bool on = (vlen >= 2 && f.Payload.Length >= 8 ? f.Payload[7] : f.Payload[6]) == 0x01;
+                        lock (_stateLock) _state.ProductShowcaseEnabled = on;
+                        Log($"[RX] 02/8E 产品展示 = {(on ? "开" : "关")} pl={rawHex}");
+                    }
+                    else
+                    {
+                        Log($"[RX] 02/8E GET pid=0x{pid:X4} pl={rawHex}");
+                    }
                 }
-                else if ((f.CommandSet == 0x02 && f.CommandId is 0x01 or 0x02 or 0x12 or 0x16 or 0x18 or 0x1E or 0x24 or 0x28 or 0x2A or 0x2C or 0x2E or 0x30 or 0x32 or 0x42 or 0x4A or 0x6C or 0x6E or 0x8E or 0x9F or 0xA6 or 0xAB or 0xE1 or 0xE7)
+                else if ((f.CommandSet == 0x02 && f.CommandId is 0x01 or 0x02 or 0x12 or 0x16 or 0x18 or 0x1E or 0x24 or 0x28 or 0x2A or 0x2C or 0x2E or 0x30 or 0x32 or 0x42 or 0x4A or 0x6C or 0x6E or 0x8E or 0x9F or 0xA6 or 0xAB or 0xB8 or 0xE1 or 0xE7)
                     || (f.CommandSet == 0x09 && f.CommandId == 0xA8)
                     || (f.CommandSet == 0x0A && f.CommandId == 0xE1)
                     || _watchedReplyKeys.ContainsKey(key))
@@ -1142,6 +1217,99 @@ public sealed class Pocket3WifiService : IDisposable
     {
         try { _logWriter?.Dispose(); } catch { }
         _logWriter = null;
+    }
+
+    public void WriteExternalLog(string msg) => Log(msg);
+
+    /// <summary>
+    /// Deletes a single media item on the camera SD card using capture-verified DUML 00/28.
+    /// Single-shot only: never auto-retries on timeout to prevent deleting a reused file handle.
+    /// </summary>
+    public Task<(bool Ok, bool NeedsVerify, string Message)> DeleteMediaAsync(Pocket3MediaItem item)
+    {
+        if (!_connected)
+            return Task.FromResult((false, false, "Pocket Wi-Fi 未连接，无法删除文件"));
+        if (!_albumMode)
+            return Task.FromResult((false, false, "当前不在回放模式，请先打开或刷新机内相册"));
+        if (item.Handle == 0)
+            return Task.FromResult((false, false, "未获取到有效文件句柄，已拒绝删除请求"));
+
+        var job = new AlbumJob
+        {
+            Kind = "delete",
+            DeleteHandle = item.Handle,
+            FileName = item.FileName,
+            DeleteTcs = new(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        _albumJobs.Enqueue(job);
+        Log($"[ALBUM] 已入队删除请求: {item.FileName} handle=0x{item.Handle:X8}");
+        return job.DeleteTcs.Task;
+    }
+
+    private void ExecuteDeleteOnPump(AlbumJob job, long freq)
+    {
+        var tcs = job.DeleteTcs!;
+        try
+        {
+            uint ctr = _deleteCounter++;
+            var cmd = Pocket3WifiCommands.MediaDeleteRequest(job.DeleteHandle, ctr);
+            _deleteReplyPayload = null;
+            _waitingDeleteReply = true;
+            SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
+            Log($"[ALBUM] TX {cmd.Label} pl={Convert.ToHexString(cmd.Payload)}");
+
+            long deadline = Stopwatch.GetTimestamp() + freq * 10; // camera can take up to ~7s
+            long nextBeat = Stopwatch.GetTimestamp() + (long)(freq * 0.9);
+            while (_running && Stopwatch.GetTimestamp() < deadline && _deleteReplyPayload == null)
+            {
+                var rx = RecvBurst(80, 15);
+                long now = Stopwatch.GetTimestamp();
+                ProcessInbound(rx, now);
+                SendAck();
+                if (now >= nextBeat)
+                {
+                    SendDuml(0x00, 0x88, DjiPayloads.AppPresence, receiverType: 0x08, receiverId: 1, cmdType: 2);
+                    nextBeat = now + (long)(freq * 0.9);
+                }
+            }
+
+            var reply = _deleteReplyPayload;
+            if (reply == null)
+            {
+                Log($"[ALBUM] DELETE 10s 未收到应答（禁止自动重发）: {job.FileName} handle=0x{job.DeleteHandle:X8}");
+                tcs.TrySetResult((false, true, "10 秒内未收到删除应答（操作可能已生效，未自动重发），正在刷新列表核对…"));
+                return;
+            }
+
+            ushort status = reply.Length >= 2
+                ? BinaryPrimitives.ReadUInt16LittleEndian(reply.AsSpan(0, 2))
+                : (reply.Length == 1 ? reply[0] : (ushort)0xFFFF);
+            if (status == 0x0000)
+            {
+                Log($"[ALBUM] DELETE 成功 (0x0000): {job.FileName} handle=0x{job.DeleteHandle:X8}");
+                tcs.TrySetResult((true, false, $"已从 SD 卡删除：{job.FileName}"));
+            }
+            else if (status == 0x00D6)
+            {
+                Log($"[ALBUM] DELETE 返回句柄不存在 (0x00D6): {job.FileName} handle=0x{job.DeleteHandle:X8}");
+                tcs.TrySetResult((false, true, "相机返回句柄不存在 (0x00D6)，正在刷新列表核对…"));
+            }
+            else
+            {
+                Log($"[ALBUM] DELETE 失败 (0x{status:X4}): {job.FileName} handle=0x{job.DeleteHandle:X8}");
+                tcs.TrySetResult((false, false, $"删除失败，相机返回 0x{status:X4}"));
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"[ALBUM] DELETE 异常: {ex.Message}");
+            tcs.TrySetResult((false, false, $"删除异常：{ex.Message}"));
+        }
+        finally
+        {
+            _waitingDeleteReply = false;
+            _deleteReplyPayload = null;
+        }
     }
 
     private void Log(string msg)

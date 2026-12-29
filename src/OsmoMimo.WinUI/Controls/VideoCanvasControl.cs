@@ -30,8 +30,14 @@ public sealed class VideoCanvasControl : Grid
 
     private readonly Image _videoImage;
     private readonly Canvas _overlay;
-    private readonly Border _hudBorder;
-    private readonly TextBlock _hudText;
+    private readonly Border _hudTL;
+    private readonly Border _hudTR;
+    private readonly Border _hudBL;
+    private readonly Border _hudBR;
+    private readonly TextBlock _hudTextTL;
+    private readonly TextBlock _hudTextTR;
+    private readonly TextBlock _hudTextBL;
+    private readonly TextBlock _hudTextBR;
     private readonly Border _flashOverlay;
     private readonly Grid _countdownOverlay;
     private readonly TextBlock _countdownText;
@@ -117,27 +123,14 @@ public sealed class VideoCanvasControl : Grid
         _overlay = new Canvas { IsHitTestVisible = false };
         Children.Add(_overlay);
 
-        _hudText = new TextBlock
-        {
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
-            FontSize = 11,
-            Foreground = new SolidColorBrush(Color.FromArgb(240, 232, 236, 242)),
-        };
-        _hudBorder = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(170, 14, 18, 26)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(120, 48, 56, 74)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 3, 8, 3),
-            Margin = new Thickness(14, 12, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-            IsHitTestVisible = false,
-            Visibility = Visibility.Collapsed,
-            Child = _hudText,
-        };
-        Children.Add(_hudBorder);
+        _hudTL = CreateHudCorner(HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(14, 12, 0, 0), TextAlignment.Left, out _hudTextTL);
+        _hudTR = CreateHudCorner(HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 12, 14, 0), TextAlignment.Right, out _hudTextTR);
+        _hudBL = CreateHudCorner(HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(14, 0, 0, 14), TextAlignment.Left, out _hudTextBL);
+        _hudBR = CreateHudCorner(HorizontalAlignment.Right, VerticalAlignment.Bottom, new Thickness(0, 0, 14, 14), TextAlignment.Right, out _hudTextBR);
+        Children.Add(_hudTL);
+        Children.Add(_hudTR);
+        Children.Add(_hudBL);
+        Children.Add(_hudBR);
 
         // Countdown overlay
         _countdownText = new TextBlock
@@ -231,21 +224,61 @@ public sealed class VideoCanvasControl : Grid
     {
         _videoImage.Source = null;
         _placeholderText.Visibility = Visibility.Visible;
-        _hudBorder.Visibility = Visibility.Collapsed;
+        _hudTL.Visibility = Visibility.Collapsed;
+        _hudTR.Visibility = Visibility.Collapsed;
+        _hudBL.Visibility = Visibility.Collapsed;
+        _hudBR.Visibility = Visibility.Collapsed;
         _trackBox = null;
         _trackState = "idle";
         RedrawOverlay();
     }
 
-    public void UpdateHud(string text)
+    public void UpdateHud(string text) => UpdateHudCorners(text, "", "", "");
+
+    public void UpdateHudCorners(string tl, string tr, string bl, string br)
     {
-        if (string.IsNullOrEmpty(text) || !_monitor.ShowHud)
+        bool show = _monitor.ShowHud;
+        ApplyHudCorner(_hudTL, _hudTextTL, show ? tl : "");
+        ApplyHudCorner(_hudTR, _hudTextTR, show ? tr : "");
+        ApplyHudCorner(_hudBL, _hudTextBL, show ? bl : "");
+        ApplyHudCorner(_hudBR, _hudTextBR, show ? br : "");
+    }
+
+    private static Border CreateHudCorner(HorizontalAlignment ha, VerticalAlignment va, Thickness margin, TextAlignment align, out TextBlock tb)
+    {
+        tb = new TextBlock
         {
-            _hudBorder.Visibility = Visibility.Collapsed;
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            FontSize = 11,
+            TextAlignment = align,
+            LineHeight = 16,
+            Foreground = new SolidColorBrush(Color.FromArgb(240, 232, 236, 242)),
+        };
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(170, 14, 18, 26)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(120, 48, 56, 74)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = margin,
+            HorizontalAlignment = ha,
+            VerticalAlignment = va,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Child = tb,
+        };
+    }
+
+    private static void ApplyHudCorner(Border border, TextBlock tb, string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            border.Visibility = Visibility.Collapsed;
             return;
         }
-        _hudText.Text = text;
-        _hudBorder.Visibility = Visibility.Visible;
+        tb.Text = text;
+        border.Visibility = Visibility.Visible;
     }
 
     public void SetTrackingOverlay(TrackRect? box, string state, string label, (double X, double Y)? targetNorm, int frameW, int frameH)

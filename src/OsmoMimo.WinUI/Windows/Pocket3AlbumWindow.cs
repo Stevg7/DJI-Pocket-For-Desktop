@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OsmoMimo.Core.Hardware.Wifi;
+using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -51,7 +52,16 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
     private readonly GridView _grid;
     private readonly ProgressRing _loadingRing;
     private readonly MediaPlayerElement _playerElement;
+    private readonly Grid _photoHost;
     private readonly Image _photoPreview;
+    private readonly CompositeTransform _photoTransform = new();
+    private double _photoZoom = 1.0;
+    private bool _photoDragging;
+    private Point _photoDragStart;
+    private double _photoDragStartTx;
+    private double _photoDragStartTy;
+    private readonly Border _photoZoomBar;
+    private readonly TextBlock _photoZoomLabel;
     private readonly TextBlock _previewHint;
     private readonly CheckBox _chkProxy;
     private readonly TextBlock _selName;
@@ -59,6 +69,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
     private readonly ProgressBar _dlProgress;
     private readonly TextBlock _dlStatus;
     private readonly Button _btnDownload;
+    private readonly Button _btnDelete;
     private readonly Button _btnCancelDl;
 
     [DllImport("dwmapi.dll")]
@@ -73,7 +84,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _downloadDir = downloadDir;
         _http.Configure(wifi.CameraIp);
 
-        Title = "Pocket 机内相册与回放";
+        Title = "机内相册";
         SystemBackdrop = new MicaBackdrop();
         var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
         if (File.Exists(ico)) AppWindow.SetIcon(ico);
@@ -110,16 +121,29 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _btnFilterVideo.Click += (_, _) => SetFilter("video");
         _btnFilterPhoto.Click += (_, _) => SetFilter("photo");
 
-        _btnRefresh = new Button { Content = "刷新列表", FontSize = 12 };
+        _chkProxy = new CheckBox
+        {
+            Content = "优先流畅代理 (.LRF)",
+            IsChecked = true,
+            FontSize = 11.5,
+            MinWidth = 0,
+            Padding = new Thickness(4, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        _chkProxy.Click += async (_, _) => { if (_selected?.IsVideo == true) await PreviewItemAsync(_selected); };
+
+        _btnRefresh = new Button { Content = "刷新列表", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         _btnRefresh.Click += async (_, _) => await LoadFirstPageAsync();
 
-        var btnOpenDir = new Button { Content = "下载目录", FontSize = 12 };
+        var btnOpenDir = new Button { Content = "下载目录", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         btnOpenDir.Click += (_, _) => OpenDownloadDir();
 
         var btnClose = new Button
         {
             Content = "返回监看",
             FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
         };
         btnClose.Click += (_, _) => Close();
@@ -128,10 +152,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topGrid.Children.Add(_statusText);
-        var topRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        topRight.Children.Add(_btnFilterAll);
-        topRight.Children.Add(_btnFilterVideo);
-        topRight.Children.Add(_btnFilterPhoto);
+        var topRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+        topRight.Children.Add(_chkProxy);
         topRight.Children.Add(_btnRefresh);
         topRight.Children.Add(btnOpenDir);
         topRight.Children.Add(btnClose);
@@ -165,17 +187,32 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _loadingRing = new ProgressRing { IsActive = false, Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
 
+        var filterBar = new Grid { Padding = new Thickness(10, 8, 10, 4), ColumnSpacing = 5 };
+        filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        filterBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _btnFilterAll.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _btnFilterVideo.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _btnFilterPhoto.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Grid.SetColumn(_btnFilterAll, 0); filterBar.Children.Add(_btnFilterAll);
+        Grid.SetColumn(_btnFilterVideo, 1); filterBar.Children.Add(_btnFilterVideo);
+        Grid.SetColumn(_btnFilterPhoto, 2); filterBar.Children.Add(_btnFilterPhoto);
+
         var leftGrid = new Grid
         {
             Background = new SolidColorBrush(Color.FromArgb(120, 18, 20, 26)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(50, 255, 255, 255)),
             BorderThickness = new Thickness(0, 0, 1, 0),
         };
+        leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         leftGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        leftGrid.Children.Add(filterBar);
+        Grid.SetRow(_grid, 1);
         leftGrid.Children.Add(_grid);
+        Grid.SetRow(_loadingRing, 1);
         leftGrid.Children.Add(_loadingRing);
-        Grid.SetRow(_btnLoadMore, 1);
+        Grid.SetRow(_btnLoadMore, 2);
         leftGrid.Children.Add(_btnLoadMore);
 
         // Right: preview viewport + bottom download bar
@@ -185,14 +222,108 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             AutoPlay = true,
             Stretch = Stretch.Uniform,
             Visibility = Visibility.Collapsed,
+            TransportControls = new NoCastMediaTransportControls(),
         };
         _playerElement.SetMediaPlayer(_player);
 
         _photoPreview = new Image
         {
             Stretch = Stretch.Uniform,
-            Visibility = Visibility.Collapsed,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = _photoTransform,
         };
+        _photoHost = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)), // hit-testable across whole viewport
+            Visibility = Visibility.Collapsed,
+            Children = { _photoPreview },
+        };
+        _photoHost.SizeChanged += (_, e) =>
+        {
+            _photoHost.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };
+            ClampPhotoTranslation();
+        };
+        _photoZoomLabel = new TextBlock
+        {
+            Text = "100%",
+            FontSize = 11,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 42,
+            TextAlignment = TextAlignment.Center,
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 220, 228, 240)),
+        };
+        var btnZoomOut = new Button { Content = "−", Padding = new Thickness(8, 2, 8, 2), FontSize = 12, MinWidth = 28 };
+        var btnZoomIn = new Button { Content = "+", Padding = new Thickness(8, 2, 8, 2), FontSize = 12, MinWidth = 28 };
+        var btnZoomReset = new Button { Content = "复位", Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
+        btnZoomOut.Click += (_, _) => SetPhotoZoom(_photoZoom - 0.5, null);
+        btnZoomIn.Click += (_, _) => SetPhotoZoom(_photoZoom + 0.5, null);
+        btnZoomReset.Click += (_, _) => ResetPhotoZoom();
+        _photoZoomBar = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(12),
+            Padding = new Thickness(6, 4, 6, 4),
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(Color.FromArgb(200, 18, 22, 28)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Visibility = Visibility.Collapsed,
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children = { btnZoomOut, _photoZoomLabel, btnZoomIn, btnZoomReset },
+            },
+        };
+        _photoHost.PointerWheelChanged += (_, e) =>
+        {
+            var pt = e.GetCurrentPoint(_photoHost);
+            int delta = pt.Properties.MouseWheelDelta;
+            if (delta != 0)
+            {
+                double factor = delta > 0 ? 1.2 : (1.0 / 1.2);
+                SetPhotoZoom(_photoZoom * factor, pt.Position);
+                e.Handled = true;
+            }
+        };
+        _photoHost.DoubleTapped += (_, e) =>
+        {
+            if (_photoZoom > 1.05) ResetPhotoZoom();
+            else SetPhotoZoom(2.5, e.GetPosition(_photoHost));
+        };
+        _photoHost.PointerPressed += (_, e) =>
+        {
+            var pt = e.GetCurrentPoint(_photoHost);
+            if (!pt.Properties.IsLeftButtonPressed || _photoZoom <= 1.01) return;
+            _photoDragging = true;
+            _photoDragStart = pt.Position;
+            _photoDragStartTx = _photoTransform.TranslateX;
+            _photoDragStartTy = _photoTransform.TranslateY;
+            _photoHost.CapturePointer(e.Pointer);
+            e.Handled = true;
+        };
+        _photoHost.PointerMoved += (_, e) =>
+        {
+            if (!_photoDragging) return;
+            var pos = e.GetCurrentPoint(_photoHost).Position;
+            _photoTransform.TranslateX = _photoDragStartTx + (pos.X - _photoDragStart.X);
+            _photoTransform.TranslateY = _photoDragStartTy + (pos.Y - _photoDragStart.Y);
+            ClampPhotoTranslation();
+            e.Handled = true;
+        };
+        void EndPhotoDrag(object s, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (!_photoDragging) return;
+            _photoDragging = false;
+            try { _photoHost.ReleasePointerCapture(e.Pointer); } catch { }
+        }
+        _photoHost.PointerReleased += EndPhotoDrag;
+        _photoHost.PointerCanceled += EndPhotoDrag;
+        _photoHost.PointerCaptureLost += EndPhotoDrag;
 
         _previewHint = new TextBlock
         {
@@ -219,24 +350,33 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(12, 12, 12, 8),
-            Child = new Grid { Children = { _previewHint, _photoPreview, _playerElement } },
+            Child = new Grid { Children = { _previewHint, _photoHost, _playerElement, _photoZoomBar } },
         };
 
         _selName = new TextBlock { Text = "未选择文件", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         _selMeta = new TextBlock { Text = "", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 170, 190)) };
-        _chkProxy = new CheckBox { Content = "优先流畅代理 (.LRF)", IsChecked = true, FontSize = 11, MinWidth = 0, Padding = new Thickness(4, 0, 0, 0) };
-        _chkProxy.Click += async (_, _) => { if (_selected?.IsVideo == true) await PreviewItemAsync(_selected); };
 
         _dlProgress = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 5, Margin = new Thickness(0, 4, 0, 2), Visibility = Visibility.Collapsed };
         _dlStatus = new TextBlock { Text = "", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(255, 92, 225, 245)) };
 
         _btnDownload = new Button
         {
-            Content = "下载原片到本地",
+            Content = "下载到本地",
             IsEnabled = false,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
         };
         _btnDownload.Click += async (_, _) => await DownloadSelectedAsync();
+
+        _btnDelete = new Button
+        {
+            Content = "删除",
+            IsEnabled = false,
+            Background = new SolidColorBrush(Color.FromArgb(48, 224, 74, 74)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(145, 224, 74, 74)),
+            BorderThickness = new Thickness(1),
+            Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148)),
+        };
+        _btnDelete.Click += async (_, _) => await DeleteSelectedAsync();
 
         _btnCancelDl = new Button
         {
@@ -245,7 +385,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         };
         _btnCancelDl.Click += (_, _) => _downloadCts?.Cancel();
 
-        var infoRow = new Grid { ColumnSpacing = 10 };
+        var infoRow = new Grid { ColumnSpacing = 8 };
         infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         infoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -255,8 +395,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         infoText.Children.Add(_selName);
         infoText.Children.Add(_selMeta);
         infoRow.Children.Add(infoText);
-        Grid.SetColumn(_chkProxy, 1); infoRow.Children.Add(_chkProxy);
-        Grid.SetColumn(_btnCancelDl, 2); infoRow.Children.Add(_btnCancelDl);
+        Grid.SetColumn(_btnCancelDl, 1); infoRow.Children.Add(_btnCancelDl);
+        Grid.SetColumn(_btnDelete, 2); infoRow.Children.Add(_btnDelete);
         Grid.SetColumn(_btnDownload, 3); infoRow.Children.Add(_btnDownload);
 
         var bottomCard = new Border
@@ -320,6 +460,12 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
             _allItems.Clear();
             _seenPaths.Clear();
+            _selected = null;
+            _selName.Text = "未选择文件";
+            _selMeta.Text = "";
+            _btnDownload.Content = "下载到本地";
+            _btnDownload.IsEnabled = false;
+            _btnDelete.IsEnabled = false;
             foreach (var it in page.Items)
             {
                 if (_seenPaths.Add(it.Path)) _allItems.Add(it);
@@ -327,9 +473,10 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             _hasMore = page.HasMore;
             _nextCursor = page.NextSdCursor;
             _btnLoadMore.Visibility = _hasMore && _nextCursor.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            _wifi.WriteExternalLog($"[ALBUM] 首屏读取: {page.DiagnosticSummary}");
             _statusText.Text = page.Items.Count > 0
-                ? $"已读取 {_allItems.Count} 个文件（{page.DiagnosticSummary}）"
-                : $"未读取到文件（{page.DiagnosticSummary}）";
+                ? $"已读取 {_allItems.Count} 个文件"
+                : "未读取到文件";
             RebuildGrid();
         }
         finally
@@ -346,7 +493,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _busy = true;
         _btnLoadMore.IsEnabled = false;
         _loadingRing.IsActive = true;
-        _statusText.Text = $"正在加载更早的文件 (cursor=0x{_nextCursor.Value:X8})…";
+        _wifi.WriteExternalLog($"[ALBUM] 加载更多 cursor=0x{_nextCursor.Value:X8}");
+        _statusText.Text = "正在加载更早的文件…";
         try
         {
             var page = await _wifi.FetchAlbumPageAsync(_nextCursor.Value);
@@ -359,7 +507,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             _hasMore = page.HasMore && added > 0;
             _nextCursor = page.NextSdCursor;
             _btnLoadMore.Visibility = _hasMore && _nextCursor.HasValue ? Visibility.Visible : Visibility.Collapsed;
-            _statusText.Text = $"已加载 {_allItems.Count} 个文件（本次新增 {added}，{page.DiagnosticSummary}）";
+            _wifi.WriteExternalLog($"[ALBUM] 翻页读取: {page.DiagnosticSummary}");
+            _statusText.Text = $"已加载 {_allItems.Count} 个文件（本次新增 {added}）";
             RebuildGrid();
         }
         finally
@@ -498,9 +647,15 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _selected = item;
         _selName.Text = item.FileName;
         _selMeta.Text = item.MetaLabel;
+        _btnDownload.Content = item.IsVideo ? "下载视频" : "下载照片";
         _btnDownload.IsEnabled = true;
+        _btnDelete.IsEnabled = item.Handle > 0;
+        ToolTipService.SetToolTip(_btnDelete, item.Handle > 0
+            ? "从 Pocket SD 卡删除此文件（需二次确认）"
+            : "无法删除：未读取到有效文件句柄");
         _chkProxy.IsEnabled = item.IsVideo;
         _dlStatus.Text = "";
+        _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 92, 225, 245));
         await PreviewItemAsync(item);
     }
 
@@ -513,7 +668,9 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _player.Pause();
         _player.Source = null;
         _playerElement.Visibility = Visibility.Collapsed;
-        _photoPreview.Visibility = Visibility.Collapsed;
+        _photoHost.Visibility = Visibility.Collapsed;
+        _photoZoomBar.Visibility = Visibility.Collapsed;
+        ResetPhotoZoom();
         _previewHint.Visibility = Visibility.Visible;
         _previewHint.Text = item.IsVideo ? "正在连接相机 HTTP 流…" : "正在加载照片预览…";
 
@@ -546,7 +703,9 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
                 await bmp.SetSourceAsync(ms);
                 _photoPreview.Source = bmp;
                 _previewHint.Visibility = Visibility.Collapsed;
-                _photoPreview.Visibility = Visibility.Visible;
+                _photoHost.Visibility = Visibility.Visible;
+                _photoZoomBar.Visibility = Visibility.Visible;
+                ResetPhotoZoom();
             }
         }
         catch (OperationCanceledException) { }
@@ -601,6 +760,129 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         }
     }
 
+    private async Task DeleteSelectedAsync()
+    {
+        if (_selected == null) return;
+        var item = _selected;
+        if (item.Handle == 0)
+        {
+            _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 198, 108));
+            _dlStatus.Text = "无法删除：未获取到有效文件句柄";
+            return;
+        }
+
+        string kind = item.IsVideo ? "视频" : "照片";
+        var dlg = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            RequestedTheme = ElementTheme.Dark,
+            Title = $"确认删除机内{kind}？",
+            Content = new StackPanel
+            {
+                Spacing = 8,
+                Children =
+                {
+                    new TextBlock { Text = item.FileName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = item.MetaLabel, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 175, 185, 200)) },
+                    new TextBlock { Text = "此操作将从 Pocket SD 卡永久删除该文件且无法恢复。", FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148)), TextWrapping = TextWrapping.Wrap },
+                },
+            },
+            PrimaryButtonText = "取消",
+            SecondaryButtonText = "确认删除",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        var result = await dlg.ShowAsync();
+        if (result != ContentDialogResult.Secondary || _cts.IsCancellationRequested) return;
+
+        // Stop active preview before issuing delete
+        _previewCts?.Cancel();
+        _player.Pause();
+        _player.Source = null;
+        _playerElement.Visibility = Visibility.Collapsed;
+        _photoHost.Visibility = Visibility.Collapsed;
+        _photoZoomBar.Visibility = Visibility.Collapsed;
+        _previewHint.Visibility = Visibility.Visible;
+        _previewHint.Text = $"正在从 SD 卡删除 {item.FileName}…";
+
+        _btnDelete.IsEnabled = false;
+        _btnDownload.IsEnabled = false;
+        _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 198, 108));
+        _dlStatus.Text = $"正在发送删除请求（句柄 0x{item.Handle:X8}），等待相机应答…";
+
+        var (ok, needsVerify, msg) = await _wifi.DeleteMediaAsync(item);
+        if (_cts.IsCancellationRequested) return;
+
+        if (ok || needsVerify)
+        {
+            _dlStatus.Foreground = new SolidColorBrush(ok
+                ? Color.FromArgb(255, 92, 225, 245)
+                : Color.FromArgb(255, 255, 198, 108));
+            _dlStatus.Text = msg;
+            _previewHint.Text = "从左侧选择视频或照片进行预览与下载";
+            await LoadFirstPageAsync();
+        }
+        else
+        {
+            _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148));
+            _dlStatus.Text = msg;
+            _previewHint.Text = "删除未完成";
+            _btnDownload.IsEnabled = _selected != null;
+            _btnDelete.IsEnabled = _selected?.Handle > 0;
+        }
+    }
+
+    private void SetPhotoZoom(double targetZoom, Point? anchorInHost)
+    {
+        double prev = _photoZoom;
+        double next = Math.Clamp(targetZoom, 1.0, 6.0);
+        if (Math.Abs(next - 1.0) < 0.01) next = 1.0;
+
+        if (anchorInHost.HasValue && prev > 0 && _photoHost.ActualWidth > 0 && _photoHost.ActualHeight > 0)
+        {
+            double dx = anchorInHost.Value.X - _photoHost.ActualWidth * 0.5;
+            double dy = anchorInHost.Value.Y - _photoHost.ActualHeight * 0.5;
+            double ratio = next / prev;
+            _photoTransform.TranslateX = dx - (dx - _photoTransform.TranslateX) * ratio;
+            _photoTransform.TranslateY = dy - (dy - _photoTransform.TranslateY) * ratio;
+        }
+
+        _photoZoom = next;
+        _photoTransform.ScaleX = next;
+        _photoTransform.ScaleY = next;
+        ClampPhotoTranslation();
+        _photoZoomLabel.Text = $"{Math.Round(_photoZoom * 100)}%";
+    }
+
+    private void ClampPhotoTranslation()
+    {
+        if (_photoZoom <= 1.001)
+        {
+            _photoTransform.TranslateX = 0;
+            _photoTransform.TranslateY = 0;
+            return;
+        }
+        double hostW = _photoHost.ActualWidth;
+        double hostH = _photoHost.ActualHeight;
+        double imgW = _photoPreview.ActualWidth > 0 ? _photoPreview.ActualWidth : hostW;
+        double imgH = _photoPreview.ActualHeight > 0 ? _photoPreview.ActualHeight : hostH;
+        double maxTx = Math.Max(0, (imgW * _photoZoom - hostW) * 0.5);
+        double maxTy = Math.Max(0, (imgH * _photoZoom - hostH) * 0.5);
+        _photoTransform.TranslateX = Math.Clamp(_photoTransform.TranslateX, -maxTx, maxTx);
+        _photoTransform.TranslateY = Math.Clamp(_photoTransform.TranslateY, -maxTy, maxTy);
+    }
+
+    private void ResetPhotoZoom()
+    {
+        _photoDragging = false;
+        _photoZoom = 1.0;
+        _photoTransform.ScaleX = 1.0;
+        _photoTransform.ScaleY = 1.0;
+        _photoTransform.TranslateX = 0;
+        _photoTransform.TranslateY = 0;
+        _photoZoomLabel.Text = "100%";
+    }
+
     private void OpenDownloadDir()
     {
         try
@@ -626,5 +908,27 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         catch { }
         _http.Dispose();
         AlbumClosed?.Invoke();
+    }
+
+    private sealed class NoCastMediaTransportControls : MediaTransportControls
+    {
+        public NoCastMediaTransportControls()
+        {
+            DefaultStyleKey = typeof(MediaTransportControls);
+        }
+
+        protected override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            if (GetTemplateChild("CastButton") is AppBarButton castButton)
+            {
+                castButton.Visibility = Visibility.Collapsed;
+                if (GetTemplateChild("MediaControlsCommandBar") is CommandBar bar)
+                {
+                    bar.PrimaryCommands.Remove(castButton);
+                    bar.SecondaryCommands.Remove(castButton);
+                }
+            }
+        }
     }
 }

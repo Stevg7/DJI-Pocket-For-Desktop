@@ -130,10 +130,8 @@ public sealed partial class MainWindow
                 }
             }
 
-            string hud = (_useWifiVideo && _wifi.IsConnected && _lastWifiTelemetry.HasGimbal)
-                ? $"{fullW}×{fullH}  WiFi-{OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ShootingModeName(_lastWifiTelemetry.ShootingModeCode)}  {_frameStats.Fps:0.0}fps  P:{_lastWifiTelemetry.PitchDeg:F1}° R:{_lastWifiTelemetry.RollDeg:F1}° Y:{_lastWifiTelemetry.YawContinuousDeg:F1}°  BAT:{_lastWifiTelemetry.BatteryPercent?.ToString() ?? "--"}%"
-                : $"{fullW}×{fullH}  {_frameStats.Codec}  {_frameStats.Fps:0.0}fps  P:{_axesState.Pan}° T:{_axesState.Tilt}° R:{_axesState.Roll}° Z:{_axesState.Zoom / 100.0:F2}×";
-            CanvasView.UpdateHud(hud);
+            var (hudTl, hudTr, hudBl, hudBr) = BuildHudCorners(fullW, fullH);
+            CanvasView.UpdateHudCorners(hudTl, hudTr, hudBl, hudBr);
         }
         finally
         {
@@ -171,10 +169,84 @@ public sealed partial class MainWindow
         wb.Invalidate();
     }
 
+    private (string Tl, string Tr, string Bl, string Br) BuildHudCorners(int fullW, int fullH)
+    {
+        var m = _settings.Monitor;
+        if (!m.ShowHud) return ("", "", "", "");
+
+        var tl = new List<string>();
+        var tr = new List<string>();
+        var bl = new List<string>();
+        var br = new List<string>();
+
+        void AddTo(string pos, string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            switch (pos)
+            {
+                case "tl": tl.Add(text); break;
+                case "tr": tr.Add(text); break;
+                case "bl": bl.Add(text); break;
+                case "br": br.Add(text); break;
+            }
+        }
+
+        if (_useWifiVideo && _wifi.IsConnected)
+        {
+            var t = _lastWifiTelemetry;
+            AddTo(m.HudPosStreamInfo, $"{fullW}×{fullH} {_frameStats.Fps:0.0}fps");
+
+            string mode = OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ShootingModeName(t.ShootingModeCode);
+            string spec = $"{t.VideoResolution ?? ""} {t.VideoFrameRate ?? ""} {t.VideoCompression ?? ""}".Trim();
+            string pb = t.InPlaybackMode ? " [回放]" : "";
+            string modePart = string.IsNullOrEmpty(spec)
+                ? $"WiFi-{mode}{pb}"
+                : t.ShootingModeCode is 0x01 or 0x00 or 0x28 or null
+                    ? $"WiFi-{mode}{pb} · {spec}{(t.SensorOrientation != null ? $" · {t.SensorOrientation}" : "")}"
+                    : $"WiFi-{mode}{pb}{(t.SensorOrientation != null ? $" · {t.SensorOrientation}" : "")}";
+            AddTo(m.HudPosModeSpec, modePart);
+
+            if (t.HasGimbal)
+                AddTo(m.HudPosGimbal, $"P:{t.PitchDeg:F1}° R:{t.RollDeg:F1}° Y:{t.YawContinuousDeg:F1}°");
+
+            if (t.BatteryPercent.HasValue)
+                AddTo(m.HudPosBattery, $"BAT:{t.BatteryPercent}%{(t.BatteryCharging == true ? " 充电" : "")}");
+
+            if (t.StorageFreeMiB.HasValue)
+                AddTo(m.HudPosStorage, $"SD:{t.StorageFreeMiB.Value / 1024.0:F1}G");
+
+            var cp = new List<string>();
+            if (!string.IsNullOrEmpty(t.ExposureMode)) cp.Add(t.ExposureMode);
+            if (t.EffectiveIso.HasValue) cp.Add($"ISO {t.EffectiveIso}");
+            if (t.EvThirdStops.HasValue) cp.Add($"EV {t.EvThirdStops.Value / 3.0:+0.0;-0.0;0.0}");
+            if (!string.IsNullOrEmpty(t.WhiteBalance)) cp.Add(t.WhiteBalance);
+            if (!string.IsNullOrEmpty(t.ColorProfile)) cp.Add(t.ColorProfile);
+            if (!string.IsNullOrEmpty(t.FocusMode)) cp.Add(t.FocusMode);
+            if (cp.Count > 0) AddTo(m.HudPosCamParams, string.Join(" · ", cp));
+
+            if (t.HasActiveTrackBox)
+            {
+                string tLabel = t.TrackType == 0x01 ? "人脸跟随" : "智能跟随";
+                AddTo(m.HudPosTrack, $"{tLabel}:{t.ActiveTrackState}");
+            }
+        }
+        else
+        {
+            AddTo(m.HudPosStreamInfo, $"{fullW}×{fullH} {_frameStats.Fps:0.0}fps");
+            if (!string.IsNullOrEmpty(_frameStats.Codec))
+                AddTo(m.HudPosModeSpec, _frameStats.Codec);
+            AddTo(m.HudPosGimbal, $"P:{_axesState.Pan}° T:{_axesState.Tilt}° R:{_axesState.Roll}° Z:{_axesState.Zoom / 100.0:F2}×");
+            if (_settings.Tracking.Enabled)
+                AddTo(m.HudPosTrack, $"追踪:{_lastTrackState}");
+        }
+
+        return (string.Join("\n", tl), string.Join("\n", tr), string.Join("\n", bl), string.Join("\n", br));
+    }
+
     private void OnStatsUpdated(FrameStats st)
     {
         _frameStats = st;
-        PerfLabel.Text = $"{st.Fps:0.0} fps · {st.DecodeMs:0.0} ms";
+        PerfDiagText.Text = $"画面性能：{st.Fps:0.0} fps · {st.DecodeMs:0.0} ms";
     }
 
     private void UpdateRecBadge()
@@ -215,6 +287,12 @@ public sealed partial class MainWindow
 
     private void TriggerSnapshotOrCancel()
     {
+        if (_wifi.IsConnected)
+        {
+            // Wi-Fi mode delegates shutter/countdown directly to the camera (no double PC + camera countdown)
+            TriggerWifiPhoto();
+            return;
+        }
         if (_countdownRemaining > 0)
         {
             _countdownRemaining = 0;
@@ -230,10 +308,6 @@ public sealed partial class MainWindow
             CanvasView.SetCountdown(_countdownRemaining);
             _countdownTimer.Start();
             PlayBeep(880, 70);
-        }
-        else if (_wifi.IsConnected)
-        {
-            TriggerWifiPhoto();
         }
         else SaveSnapshotNow();
     }
@@ -368,8 +442,16 @@ public sealed partial class MainWindow
 
     private void OnJoystickExpanderChanged(object sender, object e)
     {
-        if (_suppressUiEvents || JoystickExpander == null) return;
+        if (_suppressUiEvents || _settings == null || JoystickExpander == null) return;
         _settings.JoystickExpanded = JoystickExpander.IsExpanded;
+        _settings.ExpandedCards[JoystickExpander.Name] = JoystickExpander.IsExpanded;
+        _settings.Save();
+    }
+
+    private void OnCardExpanderChanged(object sender, object e)
+    {
+        if (_suppressUiEvents || _settings == null || sender is not Expander exp || string.IsNullOrEmpty(exp.Name)) return;
+        _settings.ExpandedCards[exp.Name] = exp.IsExpanded;
         _settings.Save();
     }
 
@@ -460,7 +542,12 @@ public sealed partial class MainWindow
     private void OnSyncPoseClick(object sender, RoutedEventArgs e) => OnPoseUpdated(_hw.GetPose());
     private void StepZoom(double delta)
     {
-        if (!_connected || _wifi.IsConnected) return;
+        if (_wifi.IsConnected)
+        {
+            StepWifiZoom(delta > 0 ? 0.2 : -0.2);
+            return;
+        }
+        if (!_connected) return;
         int target = Math.Clamp(SlZoom.Value + (int)Math.Round(delta), SlZoom.Minimum, SlZoom.Maximum);
         SlZoom.SetValueSilent(target);
         _axesState = _axesState with { Zoom = target };
@@ -620,23 +707,70 @@ public sealed partial class MainWindow
         GridCombo.SelectedIndex = next;
     }
 
+    private static readonly (string Label, string Tag)[] HudCornerOptions =
+    {
+        ("隐藏", "off"), ("左上", "tl"), ("右上", "tr"), ("左下", "bl"), ("右下", "br"),
+    };
+
+    private static void InitHudPosCombo(ComboBox combo, string selectedTag)
+    {
+        combo.Items.Clear();
+        int idx = 0;
+        for (int i = 0; i < HudCornerOptions.Length; i++)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = HudCornerOptions[i].Label, Tag = HudCornerOptions[i].Tag });
+            if (HudCornerOptions[i].Tag == selectedTag) idx = i;
+        }
+        combo.SelectedIndex = idx;
+    }
+
+    private static string GetHudPosTag(ComboBox combo, string fallback) =>
+        combo.SelectedItem is ComboBoxItem ci && ci.Tag is string tag ? tag : fallback;
+
     private void OnMonitorToggled(object sender, RoutedEventArgs e) => ApplyMonitorUi();
     private void OnMonitorClick(object sender, RoutedEventArgs e) => ApplyMonitorUi();
     private void OnMonitorChanged(object sender, SelectionChangedEventArgs e) => ApplyMonitorUi();
+    private void OnHudPosChanged(object sender, SelectionChangedEventArgs e) => ApplyMonitorUi();
 
     private void ApplyMonitorUi()
     {
         if (_suppressUiEvents || ChkZebra == null || ChkFalseColor == null || ChkPeaking == null) return;
-        _settings.Monitor.ZebraEnabled = ChkZebra.IsOn;
-        _settings.Monitor.FalseColor = ChkFalseColor.IsOn;
-        _settings.Monitor.FocusPeaking = ChkPeaking.IsOn;
-        _settings.Monitor.PeakingColor = PeakingColorCombo.SelectedIndex switch { 1 => "green", 2 => "cyan", _ => "red" };
-        _settings.Monitor.ShowHistogram = ChkHist.IsChecked == true;
-        _settings.Monitor.ShowWaveform = ChkWave.IsChecked == true;
-        _settings.Monitor.ShowHud = ChkHud.IsChecked == true;
+        var m = _settings.Monitor;
+        m.ZebraEnabled = ChkZebra.IsOn;
+        m.FalseColor = ChkFalseColor.IsOn;
+        m.FocusPeaking = ChkPeaking.IsOn;
+        m.PeakingColor = PeakingColorCombo.SelectedIndex switch { 1 => "green", 2 => "cyan", _ => "red" };
+        m.ShowHistogram = ChkHist.IsChecked == true;
+        m.ShowWaveform = ChkWave.IsChecked == true;
+        m.ShowHud = ChkHud.IsChecked == true;
+        m.HudPosStreamInfo = GetHudPosTag(HudPosStreamCombo, "br");
+        m.HudPosModeSpec = GetHudPosTag(HudPosModeCombo, "tl");
+        m.HudPosCamParams = GetHudPosTag(HudPosCamParamsCombo, "br");
+        m.HudPosGimbal = GetHudPosTag(HudPosGimbalCombo, "bl");
+        m.HudPosBattery = GetHudPosTag(HudPosBatteryCombo, "tr");
+        m.HudPosStorage = GetHudPosTag(HudPosStorageCombo, "off");
+        m.HudPosTrack = GetHudPosTag(HudPosTrackCombo, "bl");
+        m.ShowHudStreamInfo = m.HudPosStreamInfo != "off";
+        m.ShowHudModeSpec = m.HudPosModeSpec != "off";
+        m.ShowHudCamParams = m.HudPosCamParams != "off";
+        m.ShowHudGimbal = m.HudPosGimbal != "off";
+        m.ShowHudBattery = m.HudPosBattery != "off";
+        m.ShowHudStorage = m.HudPosStorage != "off";
+        m.ShowHudTrack = m.HudPosTrack != "off";
+        UpdateHudOptionsPanelState();
         _settings.Save();
         UpdateScopeStripVisibility();
-        CanvasView.SetMonitorSettings(_settings.Monitor);
+        CanvasView.SetMonitorSettings(m);
+    }
+
+    private void UpdateHudOptionsPanelState()
+    {
+        if (HudOptionsPanel == null) return;
+        bool on = _settings.Monitor.ShowHud;
+        HudOptionsPanel.Opacity = on ? 1.0 : 0.45;
+        SetControlsEnabled(on,
+            HudPosStreamCombo, HudPosModeCombo, HudPosCamParamsCombo,
+            HudPosGimbalCombo, HudPosBatteryCombo, HudPosStorageCombo, HudPosTrackCombo);
     }
 
     private void UpdateScopeStripVisibility()
@@ -699,7 +833,7 @@ public sealed partial class MainWindow
             _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackStart(cx, cy, rect.Width, rect.Height, tid, targetType));
             Task.Delay(250).ContinueWith(_ => _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackPoll()));
             string tName = targetType == 0x01 ? "人脸" : "智能";
-            SetStatus($"已启动机内{tName}跟随 ({cx:F2},{cy:F2},{rect.Width:F2}×{rect.Height:F2})", true);
+            SetStatus($"已启动机内{tName}跟随", true);
             return;
         }
         if (_lastRawFrame == null) return;
@@ -856,6 +990,20 @@ public sealed partial class MainWindow
 
     private void OnCycleTimerClick(object sender, RoutedEventArgs e)
     {
+        if (_wifi.IsConnected)
+        {
+            if (_albumWin != null) return;
+            int cur = (Environment.TickCount64 - _lastWifiCountdownCmdTs < 2000)
+                ? _wifiCountdownPending
+                : (_lastWifiTelemetry.PhotoCountdownSec ?? 0);
+            int nextWifi = cur switch { 0 => 3, 3 => 5, 5 => 7, _ => 0 };
+            _wifiCountdownPending = nextWifi;
+            _lastWifiCountdownCmdTs = Environment.TickCount64;
+            _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.SetPhotoCountdown((byte)nextWifi));
+            SyncTimerButton(_settings.Recording.SnapshotTimerSec);
+            SetStatus(nextWifi > 0 ? $"已设置机内倒计时：{nextWifi}s" : "已关闭机内倒计时", true);
+            return;
+        }
         int next = _settings.Recording.SnapshotTimerSec switch { 0 => 3, 3 => 5, 5 => 10, _ => 0 };
         _settings.Recording.SnapshotTimerSec = next;
         _settings.Save();
@@ -876,8 +1024,21 @@ public sealed partial class MainWindow
 
     private void SyncTimerButton(int sec)
     {
+        if (_wifi.IsConnected)
+        {
+            int cd = (Environment.TickCount64 - _lastWifiCountdownCmdTs < 2000)
+                ? _wifiCountdownPending
+                : (_lastWifiTelemetry.PhotoCountdownSec ?? 0);
+            PillTimer.IsEnabled = _albumWin == null;
+            PillTimer.IsChecked = cd > 0;
+            PillTimerText.Text = cd > 0 ? $"机内 {cd}s" : "机内定时关";
+            ToolTipService.SetToolTip(PillTimer, "点击循环设置机内拍照倒计时（关 / 3s / 5s / 7s）");
+            return;
+        }
+        PillTimer.IsEnabled = true;
         PillTimer.IsChecked = sec > 0;
         PillTimerText.Text = sec > 0 ? Loc.F("dock_timer_on", sec) : Loc.T("dock_timer_off");
+        ToolTipService.SetToolTip(PillTimer, Loc.T("tip_timer"));
     }
 
     private void OnIgnoreComboWheel(object sender, PointerRoutedEventArgs e) => e.Handled = true;

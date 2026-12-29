@@ -23,12 +23,32 @@ public sealed partial class MainWindow
     private bool _wifiRecordingState;
     private bool _toolbarShowingWifi;
     private bool? _lastProReadback;
+    private byte? _lastIsoMaxReadback;
+    private string? _lastAudioReadback;
+    private bool? _lastShowcaseReadback;
+    private int _lastShootingModeCode = -2;
     private bool _hasWifi = true;
     private bool _hasBt = true;
     private bool _bleApJoined;
     private bool _bleWakeBusy;
     private bool _bleJoinBusy;
+    private bool _wifiConnectBusy;
     private bool _wirelessCheckBusy;
+    private bool _wifiBannerDismissed;
+    private bool _wifiShowcaseActive;
+    private string? _wifiFocusModeCache;
+    private string? _wifiColorCache;
+    private string? _wifiCodecCache;
+    private bool _wifiAwbActive;
+    private string _wifiAudioMode = "";
+    private long _lastGimbalCmdTs;
+    private long _lastWifiZoomCmdTs;
+    private long _lastWifiZoomSendTs;
+    private double _wifiZoomTarget = 1.0;
+    private int _wifiCountdownPending;
+    private long _lastWifiCountdownCmdTs;
+    private int _lastVideoCapCount = -1;
+    private string _lastCapModeKey = "";
     private string? _detectedWifiSsid;
     private byte _wifiTrackId = 1;
     private Pocket3WifiTelemetry _lastWifiTelemetry = new();
@@ -74,15 +94,9 @@ public sealed partial class MainWindow
         WifiTrackModeCombo.Items.Add(new ComboBoxItem { Content = "智能跟随（备选）", Tag = (byte)0x02 });
         WifiTrackModeCombo.SelectedIndex = 0; // default to Smart/Object tracking
 
-        WifiVideoResCombo.Items.Clear();
-        foreach (var opt in Pocket3WifiCommands.VideoResolutionOptions)
-            WifiVideoResCombo.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt.Code });
-        WifiVideoResCombo.SelectedIndex = 0;
-
-        WifiVideoFpsCombo.Items.Clear();
-        foreach (var opt in Pocket3WifiCommands.VideoFrameRateOptions)
-            WifiVideoFpsCombo.Items.Add(new ComboBoxItem { Content = opt.Label, Tag = opt.Code });
-        WifiVideoFpsCombo.SelectedIndex = 2; // 30fps
+        _suppressWifiUiEvents = true;
+        PopulateWifiVideoResCombo();
+        _suppressWifiUiEvents = false;
 
         _wifiModeButtons = new[]
         {
@@ -108,9 +122,9 @@ public sealed partial class MainWindow
             _wifiLogDirty = true;
             FlushWifiLogs();
         });
-        _ble.CredentialsReceived += (ssid, pwd) => DispatcherQueue.TryEnqueue(() =>
+        _ble.CredentialsReceived += (ssid, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            SetStatus($"BLE 已获取热点 \"{ssid}\"（密码 {pwd.Length} 位），请继续点击「② 加入相机热点」或「复制密码」", true);
+            SetStatus($"BLE 已获取热点 \"{ssid}\"，请继续点击「② 加入相机热点」或「复制密码」", true);
             UpdateConnectionStepHighlights();
         });
         CanvasView.PointClicked += OnCanvasTapFocus;
@@ -133,6 +147,196 @@ public sealed partial class MainWindow
         localRec.Click += (_, _) => ToggleLocalRecord();
         recMenu.Items.Add(localRec);
         BtnRecord.ContextFlyout = recMenu;
+    }
+
+    private void RestoreExpandedCards()
+    {
+        var map = _settings.ExpandedCards;
+        JoystickExpander.IsExpanded = map.TryGetValue(JoystickExpander.Name, out bool j) ? j : _settings.JoystickExpanded;
+        Expander[] cards =
+        {
+            UsbGimbalCard, UsbPresetsCard,
+            ExpColorLut, ExpColorGrade, ExpMonitor, ExpTransform,
+            UsbTrackCard, UsbCoopCard,
+            ExpAudio, ExpRecord, ExpSnapshot, ExpVcam,
+            ExpWifiConnect, WifiModeCard, WifiCamExpander, WifiTrackCard, WifiGimbalCard,
+            UsbModelDeviceCard, ExpDiag, ExpGeneral,
+        };
+        foreach (var c in cards)
+        {
+            if (map.TryGetValue(c.Name, out bool exp))
+                c.IsExpanded = exp;
+        }
+    }
+
+    private void OnWifiBannerClosed(InfoBar sender, InfoBarClosedEventArgs args)
+    {
+        if (args.Reason == InfoBarCloseReason.CloseButton)
+            _wifiBannerDismissed = true;
+    }
+
+    private void OnWifiVideoResComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressWifiUiEvents) return;
+        if (WifiVideoResCombo.SelectedItem is ComboBoxItem ri && ri.Tag is byte resCode)
+        {
+            byte? curFps = WifiVideoFpsCombo.SelectedItem is ComboBoxItem fi && fi.Tag is byte fc ? fc : _lastWifiTelemetry.VideoFrameRateCode;
+            _suppressWifiUiEvents = true;
+            PopulateWifiVideoFpsCombo(resCode, curFps);
+            _suppressWifiUiEvents = false;
+            ApplySelectedWifiVideoFormat();
+        }
+    }
+
+    private void OnWifiVideoFpsComboChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressWifiUiEvents) return;
+        ApplySelectedWifiVideoFormat();
+    }
+
+    private List<(string Label, byte Code)> GetAvailableVideoResolutions()
+    {
+        if (_lastWifiTelemetry.SupportedVideoFormats is { Length: > 0 } caps)
+        {
+            var seen = new HashSet<byte>();
+            var list = new List<(string Label, byte Code)>();
+            foreach (var c in caps)
+            {
+                if (seen.Add(c.ResCode))
+                    list.Add((Pocket3WifiCommands.VideoResolutionName(c.ResCode), c.ResCode));
+            }
+            if (list.Count > 0) return list;
+        }
+        return Pocket3WifiCommands.VideoResolutionOptions.ToList();
+    }
+
+    private List<(string Label, byte Code)> GetAvailableVideoFps(byte resCode)
+    {
+        if (_lastWifiTelemetry.SupportedVideoFormats is { Length: > 0 } caps)
+        {
+            var seen = new HashSet<byte>();
+            var list = new List<(string Label, byte Code)>();
+            foreach (var c in caps)
+            {
+                if (c.ResCode == resCode && seen.Add(c.FpsCode))
+                    list.Add((Pocket3WifiCommands.VideoFrameRateName(c.FpsCode), c.FpsCode));
+            }
+            if (list.Count > 0) return list.OrderBy(x => x.Code).ToList();
+        }
+        // Safe mode-aware fallback before camcap_video_format arrives (prevents invalid 4K 240fps)
+        byte? mode = _lastWifiTelemetry.ShootingModeCode;
+        if (mode == 0x00)
+        {
+            byte[] slowCodes = resCode == 0x0A ? new byte[] { 0x07, 0x08 } : new byte[] { 0x07 };
+            return slowCodes.Select(c => (Pocket3WifiCommands.VideoFrameRateName(c), c)).ToList();
+        }
+        return Pocket3WifiCommands.VideoFrameRateOptions
+            .Where(o => o.Code <= 0x06) // cap normal video/low-light at 60fps
+            .ToList();
+    }
+
+    private void PopulateWifiVideoResCombo(byte? preferredRes = null, byte? preferredFps = null)
+    {
+        var resOpts = GetAvailableVideoResolutions();
+        WifiVideoResCombo.Items.Clear();
+        int selIdx = 0;
+        for (int i = 0; i < resOpts.Count; i++)
+        {
+            WifiVideoResCombo.Items.Add(new ComboBoxItem { Content = resOpts[i].Label, Tag = resOpts[i].Code });
+            if (preferredRes.HasValue && resOpts[i].Code == preferredRes.Value) selIdx = i;
+        }
+        if (resOpts.Count > 0)
+        {
+            WifiVideoResCombo.SelectedIndex = selIdx;
+            PopulateWifiVideoFpsCombo(resOpts[selIdx].Code, preferredFps);
+        }
+    }
+
+    private void PopulateWifiVideoFpsCombo(byte resCode, byte? preferredFps = null)
+    {
+        var fpsOpts = GetAvailableVideoFps(resCode);
+        WifiVideoFpsCombo.Items.Clear();
+        int selIdx = Math.Min(2, Math.Max(0, fpsOpts.Count - 1));
+        for (int i = 0; i < fpsOpts.Count; i++)
+        {
+            WifiVideoFpsCombo.Items.Add(new ComboBoxItem { Content = fpsOpts[i].Label, Tag = fpsOpts[i].Code });
+            if (preferredFps.HasValue && fpsOpts[i].Code == preferredFps.Value) selIdx = i;
+        }
+        if (fpsOpts.Count > 0) WifiVideoFpsCombo.SelectedIndex = selIdx;
+    }
+
+    private void SyncProToggleHighlights()
+    {
+        BtnWifiColorNormal.IsChecked = _wifiColorCache == "Normal";
+        BtnWifiColorHlg.IsChecked = _wifiColorCache == "HLG";
+        BtnWifiColorDlog.IsChecked = _wifiColorCache == "D-Log M";
+
+        BtnWifiShowcase.IsChecked = _wifiShowcaseActive;
+        BtnWifiAfS.IsChecked = !_wifiShowcaseActive && _wifiFocusModeCache == "AF-S";
+        BtnWifiAfC.IsChecked = !_wifiShowcaseActive && _wifiFocusModeCache == "AF-C";
+
+        BtnWifiH264.IsChecked = _wifiCodecCache == "H.264";
+        BtnWifiHevc.IsChecked = _wifiCodecCache == "HEVC";
+
+        BtnWifiAudioMono.IsChecked = _wifiAudioMode == "mono";
+        BtnWifiAudioStereo.IsChecked = _wifiAudioMode == "stereo";
+        BtnWifiAwb.IsChecked = _wifiAwbActive;
+    }
+
+    private static void SetChipActive(Border border, bool active)
+    {
+        if (active)
+        {
+            border.Background = new SolidColorBrush(Color.FromArgb(46, 0, 191, 160));
+            border.BorderBrush = new SolidColorBrush(Color.FromArgb(170, 0, 214, 180));
+        }
+        else
+        {
+            border.Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+            border.BorderBrush = new SolidColorBrush(Color.FromArgb(32, 255, 255, 255));
+        }
+    }
+
+    private static bool SelectComboByTagInt(ComboBox combo, int value)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem ci && ci.Tag is int t && t == value)
+            {
+                if (combo.SelectedIndex != i) combo.SelectedIndex = i;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool SelectComboByTagByte(ComboBox combo, byte value)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem ci && ci.Tag is byte t && t == value)
+            {
+                if (combo.SelectedIndex != i) combo.SelectedIndex = i;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void SelectClosestIsoCombo(ComboBox combo, uint effectiveIso)
+    {
+        if (effectiveIso == 0) return;
+        int bestIdx = -1;
+        double bestDist = double.MaxValue;
+        for (int i = 0; i < combo.Items.Count; i++)
+        {
+            if (combo.Items[i] is ComboBoxItem ci && int.TryParse(ci.Content?.ToString(), out int v) && v > 0)
+            {
+                double dist = Math.Abs(Math.Log(effectiveIso) - Math.Log(v));
+                if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+            }
+        }
+        if (bestIdx >= 0 && combo.SelectedIndex != bestIdx) combo.SelectedIndex = bestIdx;
     }
 
     private async void OnRecheckWirelessClick(object sender, RoutedEventArgs e) =>
@@ -310,10 +514,10 @@ public sealed partial class MainWindow
             Step3Badge.Text = "已连接";
             Step3Badge.Foreground = tealBrush;
         }
-        else if (connecting)
+        else if (connecting || _wifiConnectBusy)
         {
             Step3Badge.Text = "连接中…";
-            Step3Badge.Foreground = secondaryBrush;
+            Step3Badge.Foreground = tealBrush;
         }
         else if (!_hasWifi)
         {
@@ -425,7 +629,7 @@ public sealed partial class MainWindow
 
     private async void OnWifiConnectClick(object sender, RoutedEventArgs e)
     {
-        if (_wifi.IsConnecting) return;
+        if (_wifi.IsConnecting || _wifiConnectBusy) return;
         if (!_hasWifi)
         {
             SetStatus("未检测到 Wi-Fi 模块，请改用 USB-C 数据线连接或加装无线网卡", true);
@@ -439,13 +643,40 @@ public sealed partial class MainWindow
         _settings.WifiEnableLiveView = enableLv;
         _settings.Save();
 
+        _wifiConnectBusy = true;
+        BtnWifiConnect.IsEnabled = false;
+        BtnWifiConnect.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Children =
+            {
+                new ProgressRing { IsActive = true, Width = 13, Height = 13 },
+                new TextBlock { Text = "正在连接…", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center },
+            },
+        };
         WifiStatusText.Text = $"状态：正在连接 {ip} (TCP/7001 + UDP/9004)…";
+        SetStatus("正在连接 Pocket Wi-Fi，请稍候…", true);
+        if (!_connected)
+            CanvasView.SetLoading(true, "正在连接 Pocket…", "正在握手并启动实时图传，通常需要 3–5 秒");
         WifiLogBox.Text = "";
         _wifiLogDirty = true;
         UpdateConnectionStepHighlights();
 
-        bool ok = await _wifi.ConnectAsync(ip, pin, enableLv);
-        FlushWifiLogs();
+        bool ok = false;
+        try
+        {
+            ok = await _wifi.ConnectAsync(ip, pin, enableLv);
+            FlushWifiLogs();
+        }
+        finally
+        {
+            _wifiConnectBusy = false;
+            BtnWifiConnect.Content = "连接控制 / 图传";
+            if (!_connected) CanvasView.SetLoading(false);
+            UpdateConnectionStepHighlights();
+        }
 
         if (!ok)
         {
@@ -459,6 +690,7 @@ public sealed partial class MainWindow
     private void OnWifiDisconnectClick(object sender, RoutedEventArgs e)
     {
         BtnWifiDisconnect.IsEnabled = false;
+        BtnWifiDisconnect.Content = "断开中…";
         Task.Run(() =>
         {
             _wifi.Disconnect();
@@ -473,9 +705,12 @@ public sealed partial class MainWindow
             ? Color.FromArgb(255, 44, 230, 192)
             : Color.FromArgb(255, 160, 170, 190));
 
+        BtnWifiDisconnect.Content = "断开";
         if (connected)
         {
+            if (!_connected) CanvasView.SetLoading(false);
             _bleApJoined = true;
+            _wifiBannerDismissed = false;
             if (_settings.Tracking.Enabled) StopTracking();
             if (_coopMode)
             {
@@ -492,6 +727,7 @@ public sealed partial class MainWindow
                 _suppressWifiUiEvents = false;
                 _useWifiVideo = ChkWifiUseVideo.IsOn;
             }
+            CanvasView.TapFocusMode = true;
             ChkWifiBoxActiveTrack.IsChecked = true;
             UpdateWifiStatusPill(true);
             SetStatus("Pocket Wi-Fi 已连接（已自动禁用 USB 专属功能，仅保留通用与 Wi-Fi 功能）", true);
@@ -499,22 +735,50 @@ public sealed partial class MainWindow
         else
         {
             _useWifiVideo = false;
+            _wifiBannerDismissed = false;
+            _wifiShowcaseActive = false;
+            _wifiFocusModeCache = null;
+            _wifiColorCache = null;
+            _wifiCodecCache = null;
+            _wifiAwbActive = false;
+            _wifiAudioMode = "";
+            _lastIsoMaxReadback = null;
+            _lastAudioReadback = null;
+            _lastShowcaseReadback = null;
+            _lastShootingModeCode = -2;
+            _lastGimbalCmdTs = 0;
+            _lastWifiZoomCmdTs = 0;
+            _lastWifiCountdownCmdTs = 0;
+            _wifiCountdownPending = 0;
+            _wifiZoomTarget = 1.0;
+            _suppressWifiUiEvents = true;
+            SlWifiZoom.Maximum = 40;
+            SlWifiZoom.Value = 10;
+            WifiZoomLabel.Text = "1.0×";
+            _suppressWifiUiEvents = false;
+            _lastVideoCapCount = -1;
+            _lastCapModeKey = "";
             _suppressWifiUiEvents = true;
             ChkWifiUseVideo.IsOn = false;
             _suppressWifiUiEvents = false;
             CanvasView.TapFocusMode = false;
-            ChkWifiTapFocus.IsChecked = false;
-            ChkWifiTapMeter.IsChecked = false;
             ChkWifiBoxActiveTrack.IsChecked = false;
+            BtnWifiGimbalLock.IsChecked = false;
+            BtnWifiGimbalFollow.IsChecked = false;
             _lastProReadback = null;
             _suppressWifiUiEvents = true;
             ChkWifiPro.IsOn = false;
             _suppressWifiUiEvents = false;
+            SyncProToggleHighlights();
             UpdateWifiStatusPill(false);
             if (!_connected && ChkWifiLiveView.IsOn) CanvasView.ClearFrame();
-            WifiModeSummaryBorder.Visibility = Visibility.Collapsed;
-            WifiSubModeReadbackBorder.Visibility = Visibility.Collapsed;
-            WifiCamReadbackBorder.Visibility = Visibility.Collapsed;
+            WifiSlowMoRow.Visibility = Visibility.Collapsed;
+            WifiPhotoPanel.Visibility = Visibility.Collapsed;
+            WifiTimelapsePanel.Visibility = Visibility.Collapsed;
+            WifiHyperlapsePanel.Visibility = Visibility.Collapsed;
+            WifiMotionlapsePanel.Visibility = Visibility.Collapsed;
+            WifiPanoPanel.Visibility = Visibility.Collapsed;
+            AlbumOpenOverlay.Visibility = Visibility.Collapsed;
             SetStatus("Pocket Wi-Fi 已断开", true);
             _ = RefreshWirelessStatusAsync();
         }
@@ -529,6 +793,14 @@ public sealed partial class MainWindow
 
         bool usb = _connected;
         bool wifi = _wifi.IsConnected;
+        bool albumOpen = _albumWin != null && wifi;
+        if (AlbumOpenOverlay != null)
+            AlbumOpenOverlay.Visibility = albumOpen ? Visibility.Visible : Visibility.Collapsed;
+        SetControlsEnabled(!albumOpen, PillRecenter, PillFlip, PillBoxTrack, PillTimer);
+        BtnSnapshot.IsHitTestVisible = !albumOpen;
+        BtnSnapshot.Opacity = albumOpen ? 0.45 : 1.0;
+        BtnRecord.IsHitTestVisible = !albumOpen;
+        BtnRecord.Opacity = albumOpen ? 0.45 : 1.0;
 
         if (wifi && _coopMode)
         {
@@ -537,7 +809,7 @@ public sealed partial class MainWindow
             CoopBanner.IsOpen = false;
         }
 
-        WifiModeBanner.IsOpen = wifi;
+        WifiModeBanner.IsOpen = wifi && !_wifiBannerDismissed;
 
         // Toolbar: Wi-Fi takes over format dropdowns for in-camera SD specs; disable USB reconnect while on Wi-Fi
         ResBtn.IsEnabled = true;
@@ -575,8 +847,11 @@ public sealed partial class MainWindow
         // TabGimbal: shared joystick stays enabled on Wi-Fi, respects coop mode on USB
         JoystickPad.IsEnabled = wifi || !usb || !_coopMode;
 
-        // TabGimbal: Wi-Fi DUML gimbal mode card
-        SetControlsEnabled(wifi, BtnWifiGimbalLock, BtnWifiGimbalFollow);
+        // TabGimbal: Wi-Fi DUML gimbal mode & digital zoom card
+        double maxZoom = _lastWifiTelemetry.MaxZoomFactor;
+        SetControlsEnabled(wifi, BtnWifiGimbalLock, BtnWifiGimbalFollow,
+            SlWifiZoom, BtnWifiZoomOut, BtnWifiZoom1x, BtnWifiZoomIn);
+        BtnWifiZoom2x.IsEnabled = wifi && maxZoom >= 1.95;
         WifiGimbalCard.Opacity = wifi ? 1.0 : 0.6;
 
         // TabGimbal: USB UVC precision axes, roll zero, zoom & speed (disabled whenever Wi-Fi is connected)
@@ -618,19 +893,34 @@ public sealed partial class MainWindow
         SetControlsEnabled(wifi,
             BtnWifiModeVideo, BtnWifiModePhoto, BtnWifiModeSlowMo, BtnWifiModeLowLight,
             BtnWifiModeTimelapse, BtnWifiModeHyperlapse, BtnWifiModeMotionlapse, BtnWifiModePano,
-            WifiVideoResCombo, WifiVideoFpsCombo, BtnWifiApplyFormat, BtnWifiOpenAlbum);
+            WifiVideoResCombo, WifiVideoFpsCombo, BtnWifiSlowMo4x, BtnWifiSlowMo8x,
+            BtnPhoto169, BtnPhoto11, BtnPhotoJpeg, BtnPhotoRaw, BtnPano180, BtnPano33,
+            BtnMotLR, BtnMotRL, BtnMotCustom, BtnWifiOpenAlbum);
         WifiModeCard.Opacity = wifi ? 1.0 : 0.6;
 
-        // TabWifi: basic Wi-Fi controls always available when connected
-        SetControlsEnabled(wifi, BtnWifiRec, BtnWifiPhoto, BtnWifiH264, BtnWifiHevc, ChkWifiShowcase, ChkWifiPro);
+        // TabWifi: Pro mode toggle always accessible when connected
+        ChkWifiPro.IsEnabled = wifi;
 
-        // TabWifi: advanced camera/audio controls require Pro mode enabled (matches Pocket)
+        // TabWifi: advanced camera/audio/focus/codec controls require Pro mode enabled (matches Pocket)
         bool proOn = wifi && ChkWifiPro.IsOn;
+        bool isStandardVideo = _lastWifiTelemetry.ShootingModeCode is 0x01 or null;
         SetControlsEnabled(proOn,
             BtnWifiExpAuto, BtnWifiExpManual,
             WifiIsoCombo, WifiIsoMaxCombo, WifiShutterCombo, WifiEvCombo,
             WifiWbCombo, BtnWifiAwb, BtnWifiColorNormal, BtnWifiColorHlg, BtnWifiColorDlog,
-            BtnWifiAfS, BtnWifiAfC, BtnWifiAudioMono, BtnWifiAudioStereo);
+            BtnWifiAfS, BtnWifiAfC, BtnWifiH264, BtnWifiHevc,
+            BtnWifiAudioMono, BtnWifiAudioStereo);
+        // Product Showcase only works in standard Video mode (0x01) on Pocket 3 (other modes return pl=DF)
+        bool showcaseEnabled = proOn && isStandardVideo;
+        BtnWifiShowcase.IsEnabled = showcaseEnabled;
+        ToolTipService.SetToolTip(BtnWifiShowcase, isStandardVideo
+            ? null
+            : "产品展示模式仅在视频模式下可用");
+        if (!isStandardVideo && _wifiShowcaseActive)
+        {
+            _wifiShowcaseActive = false;
+            SyncProToggleHighlights();
+        }
         WifiProPanel.Opacity = proOn ? 1.0 : 0.45;
         if (!wifi)
         {
@@ -642,14 +932,14 @@ public sealed partial class MainWindow
             WifiProHintText.Visibility = Visibility.Visible;
             WifiProHintText.Text = proOn
                 ? "Pro 模式已开启，可自由调整高级画面与音频参数"
-                : "请先开启上方「Pro 模式」以解锁曝光、ISO、快门、EV、色温、色彩、对焦与声道";
+                : "请先开启上方「Pro 模式」以解锁曝光、白平衡、色彩、对焦、编码与声道";
         }
 
-        // TabTracking: Wi-Fi DUML ActiveTrack & tap focus card
+        // TabWifi: native ActiveTrack card
         SetControlsEnabled(wifi,
-            ChkWifiBoxActiveTrack, WifiTrackModeCombo, BtnWifiBoxSelect,
-            BtnWifiStopTrack, BtnWifiPollTrack, ChkWifiTapFocus, ChkWifiTapMeter);
+            ChkWifiBoxActiveTrack, WifiTrackModeCombo, BtnWifiBoxSelect, BtnWifiStopTrack);
         WifiTrackCard.Opacity = wifi ? 1.0 : 0.6;
+        SyncTimerButton(_settings.Recording.SnapshotTimerSec);
 
         // TabTracking: USB PC-side tracker & coop cards (disabled whenever Wi-Fi is connected)
         SetControlsEnabled(!wifi,
@@ -718,7 +1008,14 @@ public sealed partial class MainWindow
     {
         _lastWifiTelemetry = t;
         _wifiRecordingState = t.Recording == true;
-        BtnWifiRec.Content = _wifiRecordingState ? "停止录像 (机内)" : "开始录像 (机内)";
+
+        bool modeChanged = false;
+        int modeInt = t.ShootingModeCode.HasValue ? t.ShootingModeCode.Value : -1;
+        if (modeInt != _lastShootingModeCode)
+        {
+            _lastShootingModeCode = modeInt;
+            modeChanged = true;
+        }
 
         if (t.ProModeEnabled.HasValue && t.ProModeEnabled != _lastProReadback)
         {
@@ -726,18 +1023,125 @@ public sealed partial class MainWindow
             _suppressWifiUiEvents = true;
             ChkWifiPro.IsOn = t.ProModeEnabled.Value;
             _suppressWifiUiEvents = false;
-            UpdateProtocolControlStates();
+            modeChanged = true;
         }
+        if (modeChanged) UpdateProtocolControlStates();
+
+        if (t.IsoMaxCode.HasValue && t.IsoMaxCode != _lastIsoMaxReadback)
+            _lastIsoMaxReadback = t.IsoMaxCode;
+        if (!string.IsNullOrEmpty(t.AudioChannelMode) && t.AudioChannelMode != _lastAudioReadback)
+        {
+            _lastAudioReadback = t.AudioChannelMode;
+            _wifiAudioMode = t.AudioChannelMode;
+        }
+        if (t.ProductShowcaseEnabled.HasValue && t.ProductShowcaseEnabled != _lastShowcaseReadback)
+        {
+            _lastShowcaseReadback = t.ProductShowcaseEnabled;
+            _wifiShowcaseActive = t.ProductShowcaseEnabled.Value && t.ShootingModeCode is 0x01 or null;
+        }
+
         if (t.ExposureMode is "AUTO" or "MANUAL")
         {
             BtnWifiExpAuto.IsChecked = t.ExposureMode == "AUTO";
             BtnWifiExpManual.IsChecked = t.ExposureMode == "MANUAL";
         }
+        if (!string.IsNullOrEmpty(t.ColorProfile)) _wifiColorCache = t.ColorProfile;
+        if (!string.IsNullOrEmpty(t.VideoCompression)) _wifiCodecCache = t.VideoCompression;
+        if (!string.IsNullOrEmpty(t.FocusMode)) _wifiFocusModeCache = t.FocusMode;
+
+        // Two-way sync for EV / ISO / ISO Max / White Balance without echoing writes back to Pocket
+        _suppressWifiUiEvents = true;
+        try
+        {
+            if (t.EvThirdStops.HasValue)
+                SelectComboByTagInt(WifiEvCombo, t.EvThirdStops.Value);
+
+            if (t.ExposureMode == "AUTO")
+            {
+                if (WifiIsoCombo.SelectedIndex != 0) WifiIsoCombo.SelectedIndex = 0;
+            }
+            else if (t.ExposureMode == "MANUAL" && t.EffectiveIso.HasValue)
+            {
+                SelectClosestIsoCombo(WifiIsoCombo, t.EffectiveIso.Value);
+            }
+
+            if (t.IsoMaxCode.HasValue)
+                SelectComboByTagByte(WifiIsoMaxCombo, t.IsoMaxCode.Value);
+
+            if (t.WhiteBalance == "AWB")
+            {
+                _wifiAwbActive = true;
+            }
+            else if (!string.IsNullOrEmpty(t.WhiteBalance) && t.WhiteBalance.EndsWith('K')
+                     && int.TryParse(t.WhiteBalance[..^1], out int wbKelvin))
+            {
+                _wifiAwbActive = false;
+                SelectComboByTagInt(WifiWbCombo, wbKelvin);
+            }
+        }
+        finally
+        {
+            _suppressWifiUiEvents = false;
+        }
+        SyncProToggleHighlights();
+
+        // Sync gimbal mode toggles from 04/05 payload[6] (give recent manual click 2s priority; 0x60 is transient follow)
+        if (t.GimbalModeByte.HasValue && (Environment.TickCount64 - _lastGimbalCmdTs > 2000))
+        {
+            if (t.GimbalModeByte.Value == 0x00)
+            {
+                BtnWifiGimbalLock.IsChecked = true;
+                BtnWifiGimbalFollow.IsChecked = false;
+            }
+            else if ((t.GimbalModeByte.Value & 0x40) != 0)
+            {
+                BtnWifiGimbalLock.IsChecked = false;
+                BtnWifiGimbalFollow.IsChecked = true;
+            }
+        }
+
+        // Sync digital zoom slider & upper bound from cam_lens_state
+        double zMax = Math.Max(1.0, Math.Round(t.MaxZoomFactor, 1));
+        int zMaxTick = Math.Max(10, (int)Math.Round(zMax * 10));
+        _suppressWifiUiEvents = true;
+        try
+        {
+            if (Math.Abs(SlWifiZoom.Maximum - zMaxTick) > 0.1)
+            {
+                SlWifiZoom.Maximum = zMaxTick;
+                BtnWifiZoom2x.IsEnabled = t.Connected && zMax >= 1.95;
+            }
+            if (t.ZoomFactor.HasValue && (Environment.TickCount64 - _lastWifiZoomCmdTs > 1800))
+            {
+                _wifiZoomTarget = Math.Clamp(t.ZoomFactor.Value, 1.0, zMax);
+                SlWifiZoom.Value = Math.Clamp(Math.Round(_wifiZoomTarget * 10), 10, zMaxTick);
+                WifiZoomLabel.Text = $"{_wifiZoomTarget:F1}×";
+            }
+        }
+        finally
+        {
+            _suppressWifiUiEvents = false;
+        }
+
+        // Refresh resolution x fps dropdowns when camcap_video_format arrives or shooting mode changes
+        int capCount = t.SupportedVideoFormats?.Length ?? 0;
+        string modeKey = $"{t.ShootingModeCode?.ToString("X2") ?? "--"}:{capCount}";
+        if (modeKey != _lastCapModeKey || capCount != _lastVideoCapCount)
+        {
+            _lastCapModeKey = modeKey;
+            _lastVideoCapCount = capCount;
+            _suppressWifiUiEvents = true;
+            PopulateWifiVideoResCombo(t.VideoResolutionCode, t.VideoFrameRateCode);
+            _suppressWifiUiEvents = false;
+            if (_toolbarShowingWifi) PopulateWifiToolbarFormats();
+        }
+
         if (_toolbarShowingWifi) SyncWifiToolbarFormats(t);
         SyncDockCaptureVisuals();
+        if (_wifi.IsConnected) SyncTimerButton(_settings.Recording.SnapshotTimerSec);
 
         string bat = t.BatteryPercent.HasValue
-            ? $"{t.BatteryPercent}%{(t.BatteryCharging == true ? "⚡" : "")}"
+            ? $"{t.BatteryPercent}%{(t.BatteryCharging == true ? " 充电" : "")}"
             : "--";
         string sd = t.StorageFreeMiB.HasValue && t.StorageTotalMiB.HasValue
             ? $"{t.StorageFreeMiB.Value / 1024.0:F1}/{t.StorageTotalMiB.Value / 1024.0:F1} GB"
@@ -756,44 +1160,89 @@ public sealed partial class MainWindow
             : $"{t.VideoFramesDecoded}帧 ({t.VideoPackets}包)";
 
         WifiStatusText.Text =
-            $"{health}\n" +
+            $"Wi-Fi 状态：{health}\n" +
             $"心跳:{hb} · 滞后:{t.TxLagSlots}槽 · 电量:{bat} · SD:{sd}\n" +
             $"状态:{rec} ({Pocket3WifiCommands.ShootingModeName(t.ShootingModeCode)}) · 图传:{vidInfo}\n" +
             $"云台:{gim}";
 
-        string mode = Pocket3WifiCommands.ShootingModeName(t.ShootingModeCode);
-        string res = $"{t.VideoResolution ?? "--"} {t.VideoFrameRate ?? ""} {t.VideoCompression ?? ""}".Trim();
-        string ev = t.EvThirdStops.HasValue ? $"EV {t.EvThirdStops.Value / 3.0:+0.0;-0.0;0.0}" : "EV --";
-        string iso = t.EffectiveIso.HasValue ? $"ISO {t.EffectiveIso}" : "ISO --";
-        string at = t.HasActiveTrackBox ? $" | 跟随:{t.ActiveTrackState}({t.TrackCx:F2},{t.TrackCy:F2})" : "";
-        WifiCamReadbackText.Text =
-            $"{mode} | {res} | {t.SensorOrientation ?? "--"}\n" +
-            $"{t.ExposureMode ?? "--"} | {iso} | {ev} | {t.WhiteBalance ?? "--"} | {t.ColorProfile ?? "--"} | {t.FocusMode ?? "--"}{at}";
-
-        WifiCamReadbackBorder.Visibility = t.Connected ? Visibility.Visible : Visibility.Collapsed;
-        WifiModeSummaryBorder.Visibility = t.Connected ? Visibility.Visible : Visibility.Collapsed;
-        WifiSubModeReadbackBorder.Visibility = t.Connected ? Visibility.Visible : Visibility.Collapsed;
-
-        string pbTag = t.InPlaybackMode ? " [回放中]" : "";
-        WifiModeSummaryText.Text = $"当前：{mode}{pbTag} · {res} · {t.SensorOrientation ?? "--"}";
         foreach (var mb in _wifiModeButtons)
         {
             if (mb.Tag is string hex && TryParseHexByte(hex, out byte code))
                 mb.IsChecked = t.ShootingModeCode.HasValue && t.ShootingModeCode.Value == code;
         }
 
-        string photoPart = $"拍照:{t.PhotoFrame ?? "--"}/{t.PhotoFormat ?? "--"}/倒计{(t.PhotoCountdownSec.HasValue ? $"{t.PhotoCountdownSec}s" : "--")}{(t.PhotosRemaining.HasValue && t.ShootingModeCode == 0x05 ? $" 余{t.PhotosRemaining}张" : "")}";
-        string intervalStr = t.TimelapseIntervalTenths.HasValue ? $"{t.TimelapseIntervalTenths.Value / 10.0:F1}s" : "--";
-        string durStr = t.TimelapseDurationSec.HasValue ? (t.TimelapseDurationSec.Value == 0 ? "∞" : $"{t.TimelapseDurationSec.Value}s") : "--";
-        string hlStr = t.HyperlapseSpeed.HasValue ? (t.HyperlapseSpeed.Value == 0 ? "Auto" : $"{t.HyperlapseSpeed.Value}×") : "--";
-        string lapsePart = $"延时:{t.TimelapseOutput ?? "--"} 间隔{intervalStr} 时长{durStr} · 移延{hlStr}";
-        string mlPart = $"轨迹:{t.MotionlapseDirection ?? "--"}{(t.MotionlapseWaypointCount.HasValue ? $" {t.MotionlapseWaypointCount}/4点" : "")}{(t.MotionlapsePreviewActive == true ? "(预览中)" : "")}";
-        string panoPart = $"全景:{t.PanoramaType ?? "--"}/{t.PanoramaFormat ?? "--"} · 云台smart={t.SmartGimbalModeHex ?? "--"}";
-        WifiSubModeReadbackText.Text = $"{photoPart}\n{lapsePart}\n{mlPart} | {panoPart}";
+        // Dynamic mode-specific settings panel inside Shooting Mode card
+        bool isVideoMode = t.ShootingModeCode is 0x01 or 0x00 or 0x28 or null;
+        bool isSlowMo = t.ShootingModeCode == 0x00;
+        WifiVideoSpecRow.Visibility = isVideoMode ? Visibility.Visible : Visibility.Collapsed;
+        WifiSlowMoRow.Visibility = (t.Connected && isSlowMo) ? Visibility.Visible : Visibility.Collapsed;
+        WifiPhotoPanel.Visibility = (t.Connected && t.ShootingModeCode == 0x05) ? Visibility.Visible : Visibility.Collapsed;
+        WifiTimelapsePanel.Visibility = (t.Connected && t.ShootingModeCode == 0x02) ? Visibility.Visible : Visibility.Collapsed;
+        WifiHyperlapsePanel.Visibility = (t.Connected && t.ShootingModeCode == 0x0A) ? Visibility.Visible : Visibility.Collapsed;
+        WifiMotionlapsePanel.Visibility = (t.Connected && t.ShootingModeCode == 0x18) ? Visibility.Visible : Visibility.Collapsed;
+        WifiPanoPanel.Visibility = (t.Connected && t.ShootingModeCode == 0x0C) ? Visibility.Visible : Visibility.Collapsed;
+
+        switch (t.ShootingModeCode)
+        {
+            case 0x00: // Slow Motion
+                WifiModeParamLabel.Text = "慢动作规格与倍率";
+                BtnWifiSlowMo4x.IsChecked = t.VideoFrameRateCode == 0x07;
+                BtnWifiSlowMo8x.IsChecked = t.VideoFrameRateCode == 0x08;
+                break;
+            case 0x05: // Photo
+                WifiModeParamLabel.Text = "拍照设置";
+                BtnPhoto169.IsChecked = t.PhotoFrame == "16:9";
+                BtnPhoto11.IsChecked = t.PhotoFrame == "1:1";
+                BtnPhotoJpeg.IsChecked = t.PhotoFormat == "JPEG";
+                BtnPhotoRaw.IsChecked = t.PhotoFormat == "JPEG+RAW";
+                TxtPhotoMeta.Text = $"倒计 {(t.PhotoCountdownSec.HasValue ? $"{t.PhotoCountdownSec}s" : "--")} · 余 {(t.PhotosRemaining.HasValue ? $"{t.PhotosRemaining} 张" : "--")}";
+                break;
+            case 0x02: // Timelapse
+                WifiModeParamLabel.Text = "延时设置（只读同步）";
+                SetChipActive(ChipLapseVid, t.TimelapseOutput == "视频");
+                SetChipActive(ChipLapseJpeg, t.TimelapseOutput == "JPEG+视频");
+                SetChipActive(ChipLapseRaw, t.TimelapseOutput == "RAW+视频");
+                string iv = t.TimelapseIntervalTenths.HasValue ? $"{t.TimelapseIntervalTenths.Value / 10.0:F1}s" : "--";
+                string dur = t.TimelapseDurationSec.HasValue ? (t.TimelapseDurationSec.Value == 0 ? "∞" : $"{t.TimelapseDurationSec.Value}s") : "--";
+                TxtTimelapseMeta.Text = $"间隔 {iv} · 时长 {dur}（写入待抓包核对）";
+                break;
+            case 0x0A: // Hyperlapse
+                WifiModeParamLabel.Text = "移动延时倍率（只读同步）";
+                SetChipActive(ChipHypAuto, t.HyperlapseSpeed == 0);
+                SetChipActive(ChipHyp2x, t.HyperlapseSpeed == 2);
+                SetChipActive(ChipHyp5x, t.HyperlapseSpeed == 5);
+                SetChipActive(ChipHyp10x, t.HyperlapseSpeed == 10);
+                SetChipActive(ChipHyp15x, t.HyperlapseSpeed == 15);
+                SetChipActive(ChipHyp30x, t.HyperlapseSpeed == 30);
+                break;
+            case 0x18: // Motionlapse
+                WifiModeParamLabel.Text = "轨迹延时设置";
+                BtnMotLR.IsChecked = t.MotionlapseDirection == "左→右";
+                BtnMotRL.IsChecked = t.MotionlapseDirection == "右→左";
+                BtnMotCustom.IsChecked = t.MotionlapseDirection == "自定义";
+                TxtMotionlapseMeta.Text =
+                    (t.MotionlapseWaypointCount.HasValue ? $"航点 {t.MotionlapseWaypointCount}/4" : "预设轨迹") +
+                    (t.MotionlapsePreviewActive == true ? " · 预览中" : "");
+                break;
+            case 0x0C: // Panorama
+                WifiModeParamLabel.Text = "全景设置";
+                BtnPano180.IsChecked = t.PanoramaType == "180°";
+                BtnPano33.IsChecked = t.PanoramaType == "3×3";
+                SetChipActive(ChipPanoJpeg, t.PanoramaFormat == "JPEG");
+                SetChipActive(ChipPanoRaw, t.PanoramaFormat == "RAW");
+                break;
+            case 0x28:
+                WifiModeParamLabel.Text = "低光视频规格";
+                break;
+            default:
+                WifiModeParamLabel.Text = "视频规格";
+                break;
+        }
 
         if (!_connected && t.Connected && t.HasGimbal)
         {
-            PoseReadout.Text = $"P:{t.PitchDeg:+0.0;-0.0;0.0}°  R:{t.RollDeg:+0.0;-0.0;0.0}°  Y:{t.YawContinuousDeg:+0.0;-0.0;0.0}°";
+            string zTag = t.ZoomFactor.HasValue ? $"  Z:{t.ZoomFactor.Value:F2}×" : "";
+            PoseReadout.Text = $"P:{t.PitchDeg:+0.0;-0.0;0.0}°  R:{t.RollDeg:+0.0;-0.0;0.0}°  Y:{t.YawContinuousDeg:+0.0;-0.0;0.0}°{zTag}";
         }
 
         FlushWifiLogs();
@@ -885,7 +1334,7 @@ public sealed partial class MainWindow
             Label: $"[RAW] {cmdSet:X2}/{cmdId:X2}"), watchReply: true);
         _wifiLogDirty = true;
         FlushWifiLogs();
-        SetStatus($"已入队原始指令 {cmdSet:X2}/{cmdId:X2} ({payload.Length} B)", true);
+        SetStatus("已发送原始调试指令", true);
     }
 
     private static bool TryParseHexByte(string? s, out byte val)
@@ -898,9 +1347,6 @@ public sealed partial class MainWindow
     }
 
     // ---- Camera Parameter Handlers ----
-    private void OnWifiRecClick(object sender, RoutedEventArgs e) => ToggleWifiRecord();
-    private void OnWifiPhotoClick(object sender, RoutedEventArgs e) => TriggerWifiPhoto();
-
     private void ToggleWifiRecord()
     {
         if (!_wifi.IsConnected) { SetStatus("请先连接 Pocket Wi-Fi", true); return; }
@@ -942,7 +1388,7 @@ public sealed partial class MainWindow
         _toolbarShowingWifi = true;
 
         ResFlyout.Items.Clear();
-        foreach (var opt in Pocket3WifiCommands.VideoResolutionOptions)
+        foreach (var opt in GetAvailableVideoResolutions())
         {
             byte resCode = opt.Code;
             string resLbl = opt.Label;
@@ -951,7 +1397,10 @@ public sealed partial class MainWindow
             {
                 if (!_wifi.IsConnected) return;
                 if (_wifiRecordingState) { SetStatus("录像中无法切换分辨率", true); return; }
+                var validFps = GetAvailableVideoFps(resCode);
                 byte fpsCode = _lastWifiTelemetry.VideoFrameRateCode ?? 0x03;
+                if (validFps.Count > 0 && !validFps.Any(f => f.Code == fpsCode))
+                    fpsCode = validFps.Last().Code;
                 byte slowMo = _lastWifiTelemetry.ShootingModeCode == 0x00
                     ? (fpsCode == 0x08 ? (byte)0x08 : fpsCode == 0x07 ? (byte)0x04 : (byte)0x00)
                     : (byte)0x00;
@@ -962,7 +1411,8 @@ public sealed partial class MainWindow
         }
 
         FpsFlyout.Items.Clear();
-        foreach (var opt in Pocket3WifiCommands.VideoFrameRateOptions)
+        byte activeRes = _lastWifiTelemetry.VideoResolutionCode ?? 0x0A;
+        foreach (var opt in GetAvailableVideoFps(activeRes))
         {
             byte fpsCode = opt.Code;
             string fpsLbl = opt.Label;
@@ -1069,28 +1519,53 @@ public sealed partial class MainWindow
     private void OnWifiWbChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressWifiUiEvents || !_wifi.IsConnected || WifiWbCombo.SelectedItem is not ComboBoxItem ci || ci.Tag is not int kelvin) return;
+        _wifiAwbActive = false;
+        SyncProToggleHighlights();
         _wifi.QueueCommand(Pocket3WifiCommands.WhiteBalanceKelvin(kelvin));
     }
 
-    private void OnWifiAwbClick(object sender, RoutedEventArgs e) =>
+    private void OnWifiAwbClick(object sender, RoutedEventArgs e)
+    {
+        _wifiAwbActive = true;
+        SyncProToggleHighlights();
         _wifi.QueueCommand(Pocket3WifiCommands.WhiteBalanceAuto());
+    }
 
     private void OnWifiColorClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button b || b.Tag is not string hex || !TryParseHexByte(hex, out byte code)) return;
-        _wifi.QueueCommand(Pocket3WifiCommands.ColorProfile(code, b.Content?.ToString() ?? hex));
+        if (sender is not ToggleButton b || b.Tag is not string hex || !TryParseHexByte(hex, out byte code)) return;
+        _wifiColorCache = b.Content?.ToString();
+        SyncProToggleHighlights();
+        _wifi.QueueCommand(Pocket3WifiCommands.ColorProfile(code, _wifiColorCache ?? hex));
     }
 
     private void OnWifiFocusModeClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button b || b.Tag is not string tag) return;
-        _wifi.QueueCommand(Pocket3WifiCommands.FocusMode(tag == "afc"));
+        if (sender is not ToggleButton b || b.Tag is not string tag) return;
+        if (tag == "showcase")
+        {
+            _wifiShowcaseActive = true;
+            SyncProToggleHighlights();
+            _wifi.QueueCommand(Pocket3WifiCommands.ProductShowcase(true));
+        }
+        else
+        {
+            bool afc = tag == "afc";
+            _wifiShowcaseActive = false;
+            _wifiFocusModeCache = afc ? "AF-C" : "AF-S";
+            SyncProToggleHighlights();
+            _wifi.QueueCommand(Pocket3WifiCommands.FocusMode(afc));
+            _wifi.QueueCommand(Pocket3WifiCommands.ProductShowcase(false));
+        }
     }
 
     private void OnWifiCodecClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button b || b.Tag is not string tag) return;
-        _wifi.QueueCommand(Pocket3WifiCommands.VideoCompression(tag == "hevc"));
+        if (sender is not ToggleButton b || b.Tag is not string tag) return;
+        bool hevc = tag == "hevc";
+        _wifiCodecCache = hevc ? "HEVC" : "H.264";
+        SyncProToggleHighlights();
+        _wifi.QueueCommand(Pocket3WifiCommands.VideoCompression(hevc));
     }
 
     private void OnWifiProToggled(object sender, RoutedEventArgs e)
@@ -1103,22 +1578,101 @@ public sealed partial class MainWindow
             _wifi.QueueCommand(Pocket3WifiCommands.ProEnabled(on));
     }
 
-    private void OnWifiShowcaseToggled(object sender, RoutedEventArgs e)
-    {
-        if (_suppressWifiUiEvents || !_wifi.IsConnected) return;
-        _wifi.QueueCommand(Pocket3WifiCommands.ProductShowcase(ChkWifiShowcase.IsOn));
-    }
-
     private void OnWifiAudioClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button b || b.Tag is not string tag) return;
+        if (sender is not ToggleButton b || b.Tag is not string tag) return;
+        _wifiAudioMode = tag;
+        SyncProToggleHighlights();
         _wifi.QueueCommand(Pocket3WifiCommands.AudioChannel(tag == "stereo"));
     }
 
     private void OnWifiGimbalLockClick(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button b || b.Tag is not string tag) return;
-        _wifi.QueueCommand(Pocket3WifiCommands.GimbalLock(tag == "lock"));
+        if (sender is not ToggleButton b || b.Tag is not string tag) return;
+        bool isLock = tag == "lock";
+        _lastGimbalCmdTs = Environment.TickCount64;
+        BtnWifiGimbalLock.IsChecked = isLock;
+        BtnWifiGimbalFollow.IsChecked = !isLock;
+        _wifi.QueueCommand(Pocket3WifiCommands.GimbalLock(isLock));
+    }
+
+    private void SendWifiZoomFactor(double factor, bool throttle = false)
+    {
+        if (!_wifi.IsConnected) return;
+        double maxZ = _lastWifiTelemetry.MaxZoomFactor;
+        double clamped = Math.Clamp(Math.Round(factor, 2), 1.0, maxZ);
+        _wifiZoomTarget = clamped;
+        _lastWifiZoomCmdTs = Environment.TickCount64;
+
+        _suppressWifiUiEvents = true;
+        SlWifiZoom.Value = Math.Clamp(Math.Round(clamped * 10), SlWifiZoom.Minimum, SlWifiZoom.Maximum);
+        WifiZoomLabel.Text = $"{clamped:F1}×";
+        _suppressWifiUiEvents = false;
+
+        long now = Environment.TickCount64;
+        if (throttle && now - _lastWifiZoomSendTs < 80) return;
+        _lastWifiZoomSendTs = now;
+
+        ushort minPos = _lastWifiTelemetry.ZoomMinPos is > 0 ? _lastWifiTelemetry.ZoomMinPos.Value : (ushort)217;
+        ushort maxPos = _lastWifiTelemetry.ZoomMaxPos is > 0 ? _lastWifiTelemetry.ZoomMaxPos.Value : (ushort)Math.Round(minPos * maxZ);
+        ushort pos = (ushort)Math.Clamp((int)Math.Round(minPos * clamped), minPos, maxPos);
+        _wifi.QueueCommand(Pocket3WifiCommands.SetZoomAbsolute(pos, clamped));
+    }
+
+    private void StepWifiZoom(double delta) => SendWifiZoomFactor(_wifiZoomTarget + delta);
+
+    private void OnWifiZoomSliderChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (_suppressWifiUiEvents || !_wifi.IsConnected) return;
+        SendWifiZoomFactor(e.NewValue / 10.0, throttle: true);
+    }
+
+    private void OnWifiZoomStepClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is string s && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
+            StepWifiZoom(d);
+    }
+
+    private void OnWifiZoomPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && b.Tag is string s && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
+            SendWifiZoomFactor(z);
+    }
+
+    private void OnWifiPhotoAspectClick(object sender, RoutedEventArgs e)
+    {
+        if (!_wifi.IsConnected || sender is not ToggleButton tb || tb.Tag is not string tag) return;
+        bool square = tag == "11";
+        BtnPhoto169.IsChecked = !square;
+        BtnPhoto11.IsChecked = square;
+        _wifi.QueueCommand(Pocket3WifiCommands.SetPhotoAspect(square));
+    }
+
+    private void OnWifiPhotoFormatClick(object sender, RoutedEventArgs e)
+    {
+        if (!_wifi.IsConnected || sender is not ToggleButton tb || tb.Tag is not string tag) return;
+        bool raw = tag == "raw";
+        BtnPhotoJpeg.IsChecked = !raw;
+        BtnPhotoRaw.IsChecked = raw;
+        _wifi.QueueCommand(Pocket3WifiCommands.SetPhotoFormat(raw));
+    }
+
+    private void OnWifiPanoTypeClick(object sender, RoutedEventArgs e)
+    {
+        if (!_wifi.IsConnected || sender is not ToggleButton tb || tb.Tag is not string tag) return;
+        bool grid = tag == "3x3";
+        BtnPano180.IsChecked = !grid;
+        BtnPano33.IsChecked = grid;
+        _wifi.QueueCommand(Pocket3WifiCommands.SetPanoType(grid));
+    }
+
+    private void OnWifiMotionlapseDirClick(object sender, RoutedEventArgs e)
+    {
+        if (!_wifi.IsConnected || sender is not ToggleButton tb || tb.Tag is not string hex || !TryParseHexByte(hex, out byte dir)) return;
+        BtnMotLR.IsChecked = dir == 0x01;
+        BtnMotRL.IsChecked = dir == 0x02;
+        BtnMotCustom.IsChecked = dir == 0x00;
+        _wifi.QueueCommand(Pocket3WifiCommands.SetMotionlapseDirection(dir));
     }
 
     private void OnWifiModeClick(object sender, RoutedEventArgs e)
@@ -1133,9 +1687,25 @@ public sealed partial class MainWindow
         SetStatus($"已切换拍摄模式：{Pocket3WifiCommands.ShootingModeName(code)}", true);
     }
 
-    private void OnWifiApplyFormatClick(object sender, RoutedEventArgs e)
+    private void OnWifiSlowMoRatioClick(object sender, RoutedEventArgs e)
+    {
+        if (!_wifi.IsConnected || sender is not ToggleButton tb || tb.Tag is not string tag) return;
+        if (_wifiRecordingState) { SetStatus("录像中无法切换慢动作倍率", true); return; }
+        bool is8x = tag == "8x";
+        byte resCode = is8x ? (byte)0x0A : (_lastWifiTelemetry.VideoResolutionCode ?? (byte)0x0A);
+        byte fpsCode = is8x ? (byte)0x08 : (byte)0x07;
+        byte slowMo = is8x ? (byte)0x08 : (byte)0x04;
+        BtnWifiSlowMo4x.IsChecked = !is8x;
+        BtnWifiSlowMo8x.IsChecked = is8x;
+        string lbl = $"{Pocket3WifiCommands.VideoResolutionName(resCode)} {Pocket3WifiCommands.VideoFrameRateName(fpsCode)} {(is8x ? "8×" : "4×")}";
+        _wifi.QueueCommand(Pocket3WifiCommands.SetVideoFormat(resCode, fpsCode, slowMo, lbl));
+        SetStatus($"已切换慢动作倍率：{(is8x ? "8× (1080p 240fps)" : "4× (120fps)")}", true);
+    }
+
+    private void ApplySelectedWifiVideoFormat()
     {
         if (!_wifi.IsConnected) return;
+        if (_wifiRecordingState) { SetStatus("录像中无法切换视频规格", true); return; }
         if (WifiVideoResCombo.SelectedItem is not ComboBoxItem ri || ri.Tag is not byte resCode) return;
         if (WifiVideoFpsCombo.SelectedItem is not ComboBoxItem fi || fi.Tag is not byte fpsCode) return;
         byte slowMo = _lastWifiTelemetry.ShootingModeCode == 0x00
@@ -1143,7 +1713,7 @@ public sealed partial class MainWindow
             : (byte)0x00;
         string lbl = $"{ri.Content} {fi.Content}{(slowMo > 0 ? $" {slowMo}×" : "")}";
         _wifi.QueueCommand(Pocket3WifiCommands.SetVideoFormat(resCode, fpsCode, slowMo, lbl));
-        SetStatus($"已设置视频规格：{lbl}", true);
+        SetStatus("已切换视频规格", true);
     }
 
     private void OnWifiOpenAlbumClick(object sender, RoutedEventArgs e)
@@ -1165,15 +1735,21 @@ public sealed partial class MainWindow
         }
         string dlDir = Path.Combine(_settings.Recording.RecordDir, "Pocket3_Album");
         _albumWin = new OsmoMimo.WinUI.Windows.Pocket3AlbumWindow(_wifi, dlDir);
+        UpdateProtocolControlStates();
         _albumWin.AlbumClosed += () => DispatcherQueue.TryEnqueue(() =>
         {
             _albumWin = null;
             _lastWifiFrameSeq = -1;
+            UpdateProtocolControlStates();
             if (_wifi.IsConnected)
                 _wifi.ExitAlbumAndResumeLiveView();
         });
         _albumWin.Activate();
     }
+
+    private void OnFocusAlbumClick(object sender, RoutedEventArgs e) => _albumWin?.Activate();
+
+    private void OnCloseAlbumClick(object sender, RoutedEventArgs e) => _albumWin?.Close();
 
     private byte GetSelectedWifiTrackTargetType() =>
         WifiTrackModeCombo.SelectedItem is ComboBoxItem ci && ci.Tag is byte m ? m : (byte)0x00;
@@ -1184,35 +1760,10 @@ public sealed partial class MainWindow
         Task.Delay(200).ContinueWith(_ => _wifi.QueueCommand(Pocket3WifiCommands.ActiveTrackPoll()));
     }
 
-    private void OnWifiPollTrackClick(object sender, RoutedEventArgs e) =>
-        _wifi.QueueCommand(Pocket3WifiCommands.ActiveTrackPoll());
-
-    private void OnWifiTapProbeToggled(object sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, ChkWifiTapFocus) && ChkWifiTapFocus.IsChecked == true)
-            ChkWifiTapMeter.IsChecked = false;
-        else if (ReferenceEquals(sender, ChkWifiTapMeter) && ChkWifiTapMeter.IsChecked == true)
-            ChkWifiTapFocus.IsChecked = false;
-
-        CanvasView.TapFocusMode = ChkWifiTapFocus.IsChecked == true || ChkWifiTapMeter.IsChecked == true;
-    }
-
     private void OnCanvasTapFocus(double nx, double ny)
     {
-        if (!_wifi.IsConnected)
-        {
-            SetStatus("请先连接 Pocket Wi-Fi 再使用机内点选探针", true);
-            return;
-        }
-        if (ChkWifiTapFocus.IsChecked == true)
-        {
-            _wifi.QueueCommand(Pocket3WifiCommands.FocusAreaProbe(nx, ny));
-            SetStatus($"已发送点选对焦 ({nx:F2}, {ny:F2})", true);
-        }
-        else if (ChkWifiTapMeter.IsChecked == true)
-        {
-            _wifi.QueueCommand(Pocket3WifiCommands.SpotMeteringProbe(nx, ny));
-            SetStatus($"已发送区域对焦 ({nx:F2}, {ny:F2})", true);
-        }
+        if (!_wifi.IsConnected) return;
+        _wifi.QueueCommand(Pocket3WifiCommands.FocusAreaProbe(nx, ny));
+        SetStatus("已发送点选对焦", true);
     }
 }

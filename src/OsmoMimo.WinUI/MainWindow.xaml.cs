@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
 
     public MainWindow()
     {
+        _suppressUiEvents = true;
         InitializeComponent();
         Title = AppInfo.DisplayTitle;
         SystemBackdrop = new MicaBackdrop();
@@ -341,8 +342,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
 
         // Combos are populated by ApplyLocalization() right after InitializeControlsFromSettings()
 
-        // Joystick Expander (default collapsed)
-        JoystickExpander.IsExpanded = _settings.JoystickExpanded;
+        // Restore persisted expander states across all sidebar tabs
+        RestoreExpandedCards();
 
         // Drag controls
         ChkInvertX.IsChecked = _settings.InvertDragX;
@@ -361,6 +362,14 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         ChkHist.IsChecked = _settings.Monitor.ShowHistogram;
         ChkWave.IsChecked = _settings.Monitor.ShowWaveform;
         ChkHud.IsChecked = _settings.Monitor.ShowHud;
+        InitHudPosCombo(HudPosStreamCombo, _settings.Monitor.HudPosStreamInfo);
+        InitHudPosCombo(HudPosModeCombo, _settings.Monitor.HudPosModeSpec);
+        InitHudPosCombo(HudPosCamParamsCombo, _settings.Monitor.HudPosCamParams);
+        InitHudPosCombo(HudPosGimbalCombo, _settings.Monitor.HudPosGimbal);
+        InitHudPosCombo(HudPosBatteryCombo, _settings.Monitor.HudPosBattery);
+        InitHudPosCombo(HudPosStorageCombo, _settings.Monitor.HudPosStorage);
+        InitHudPosCombo(HudPosTrackCombo, _settings.Monitor.HudPosTrack);
+        UpdateHudOptionsPanelState();
         UpdateScopeStripVisibility();
         CanvasView.SetMonitorSettings(_settings.Monitor);
 

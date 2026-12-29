@@ -50,7 +50,18 @@ public sealed class Pocket3WifiTelemetry
     public string? ColorProfile { get; set; }     // NORMAL | HLG | D_LOG_M
     public string? WhiteBalance { get; set; }     // AUTO | 5600K
     public string? FocusMode { get; set; }        // AF_S | AF_C
+    public ushort? ZoomMinPos { get; set; }       // cam_lens_state[10..11] (e.g. 217 = 1.0x)
+    public ushort? ZoomMaxPos { get; set; }       // cam_lens_state[12..13] (e.g. 868 = 4.0x at 1080p)
+    public ushort? ZoomCurrentPos { get; set; }   // cam_lens_state[14..15]
+    public double? ZoomFactor => (ZoomMinPos is > 0 && ZoomCurrentPos.HasValue)
+        ? Math.Clamp(ZoomCurrentPos.Value / (double)ZoomMinPos.Value, 1.0, 8.0) : null;
+    public double MaxZoomFactor => (ZoomMinPos is > 0 && ZoomMaxPos.HasValue && ZoomMaxPos.Value >= ZoomMinPos.Value)
+        ? Math.Clamp(ZoomMaxPos.Value / (double)ZoomMinPos.Value, 1.0, 8.0) : 4.0;
     public bool? ProModeEnabled { get; set; }
+    public byte? IsoMaxCode { get; set; }         // 02/8E 0x000F
+    public string? AudioChannelMode { get; set; } // mono | stereo (02/8E 0x0020)
+    public bool? ProductShowcaseEnabled { get; set; } // 02/8E 0x003B
+    public string? RawShutterParamHex { get; set; }   // 00/99 shutter_param raw hex
     public string? VideoResolution { get; set; }
     public byte? VideoResolutionCode { get; set; }
     public string? VideoFrameRate { get; set; }
@@ -72,6 +83,10 @@ public sealed class Pocket3WifiTelemetry
     public string? PanoramaType { get; set; }
     public string? PanoramaFormat { get; set; }
     public string? SmartGimbalModeHex { get; set; }
+
+    // Camera capability tables (00/99 camcap_*)
+    public (byte ResCode, byte FpsCode, byte Flags)[]? SupportedVideoFormats { get; set; }
+    public string? RawVideoCapHex { get; set; }
 
     // ActiveTrack (02/89 live box push + 02/A5 state)
     public bool HasActiveTrackBox { get; set; }
@@ -115,6 +130,11 @@ public static class Pocket3WifiCommands
         "cam_pano_params",
         "cam_motionlapse_params",
         "cam_smart_gimbal_mode",
+        "shutter_param",
+        "camcap_video_format",
+        "camcap_countdown",
+        "camcap_slowmotion_ratio",
+        "camcap_zoom",
     };
 
     public static readonly (string Label, byte Code)[] ShootingModeOptions =
@@ -216,6 +236,23 @@ public static class Pocket3WifiCommands
     }
     public static Pocket3WifiCommand ColorProfile(byte code, string label) => new(0x02, 0x42, new byte[] { code }, Label: $"色彩 {label}");
     public static Pocket3WifiCommand FocusMode(bool continuous) => new(0x02, 0x24, new byte[] { (byte)(continuous ? 0x02 : 0x01) }, Label: continuous ? "对焦 AF-C" : "对焦 AF-S");
+    /// <summary>Absolute digital zoom via 02/B8 (dji_camera_set_control_zoom_req): 0A 4E &lt;pos:u16-LE&gt;.</summary>
+    public static Pocket3WifiCommand SetZoomAbsolute(ushort position, double displayFactor = 1.0)
+    {
+        var p = new byte[4];
+        p[0] = 0x0A;
+        p[1] = 0x4E;
+        BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(2, 2), position);
+        return new Pocket3WifiCommand(0x02, 0xB8, p, ReceiverType: 0x01, ReceiverId: 0, CmdType: 2,
+            Label: $"变焦 {displayFactor:F2}× (02/B8 pos={position})");
+    }
+    /// <summary>Relative continuous zoom via 02/B8: 01 &lt;rate:u8&gt; &lt;dir:u8&gt; 00 (dir: 0x01 in, 0x00 out).</summary>
+    public static Pocket3WifiCommand SetZoomRelative(bool zoomIn, byte rate = 0x4B) =>
+        new(0x02, 0xB8, new byte[] { 0x01, rate, (byte)(zoomIn ? 0x01 : 0x00), 0x00 },
+            ReceiverType: 0x01, ReceiverId: 0, CmdType: 2, Label: zoomIn ? "持续放大 02/B8" : "持续缩小 02/B8");
+    public static Pocket3WifiCommand StopZoom() =>
+        new(0x02, 0xB8, new byte[] { 0xFF, 0x00, 0x00, 0x00 },
+            ReceiverType: 0x01, ReceiverId: 0, CmdType: 2, Label: "停止变焦 02/B8");
     public static Pocket3WifiCommand VideoCompression(bool hevc) => new(0x02, 0xAB, new byte[] { (byte)(hevc ? 0x01 : 0x00), 0x00 }, Label: hevc ? "编码 HEVC" : "编码 H.264");
     public static Pocket3WifiCommand ProEnabled(bool enabled) => KeyedParam(0x0000, new byte[] { (byte)(enabled ? 0x01 : 0x00) }, enabled ? "Pro 开" : "Pro 关");
     public static Pocket3WifiCommand QueryKeyedParam(ushort pid, string label) =>
@@ -227,6 +264,33 @@ public static class Pocket3WifiCommands
     /// <summary>Sets shooting mode via 02/E1 (dji_camera_set_set_mode_profile_req). Only sparse confirmed codes should be passed.</summary>
     public static Pocket3WifiCommand SetShootingMode(byte code) =>
         new(0x02, 0xE1, new byte[] { code }, Label: $"切换模式 {ShootingModeName(code)} 02/E1 {code:X2}");
+
+    /// <summary>Photo aspect ratio via 02/12 (dji_camera_set_camera_photo_size_req): 00 01 = 16:9, 00 03 = 1:1.</summary>
+    public static Pocket3WifiCommand SetPhotoAspect(bool square) =>
+        new(0x02, 0x12, new byte[] { 0x00, (byte)(square ? 0x03 : 0x01) }, Label: square ? "拍照画幅 1:1 (02/12)" : "拍照画幅 16:9 (02/12)");
+
+    /// <summary>Photo storage format via 02/16 (dji_camera_set_camera_photo_storage_format_req): 01 = JPEG, 02 = JPEG+RAW.</summary>
+    public static Pocket3WifiCommand SetPhotoFormat(bool jpegPlusRaw) =>
+        new(0x02, 0x16, new byte[] { (byte)(jpegPlusRaw ? 0x02 : 0x01) }, Label: jpegPlusRaw ? "拍照格式 JPEG+RAW (02/16)" : "拍照格式 JPEG (02/16)");
+
+    /// <summary>Panorama type via 02/6E (dji_camera_set_pano_mode_req): 05 = 180°, 07 = 3×3.</summary>
+    public static Pocket3WifiCommand SetPanoType(bool grid3x3) =>
+        new(0x02, 0x6E, new byte[] { (byte)(grid3x3 ? 0x07 : 0x05) }, Label: grid3x3 ? "全景类型 3×3 (02/6E)" : "全景类型 180° (02/6E)");
+
+    /// <summary>Motionlapse direction via 02/8E PID 0x0037: 00 = Custom, 01 = L→R, 02 = R→L.</summary>
+    public static Pocket3WifiCommand SetMotionlapseDirection(byte dir) =>
+        KeyedParam(0x0037, new byte[] { dir }, dir switch { 0x01 => "轨迹方向 左→右", 0x02 => "轨迹方向 右→左", _ => "轨迹方向 自定义" });
+
+    /// <summary>Photo self-timer / countdown via 02/4A (6 bytes): 00 01 &lt;sec:u16-LE&gt; &lt;ms:u16-LE&gt;.</summary>
+    public static Pocket3WifiCommand SetPhotoCountdown(byte seconds)
+    {
+        var p = new byte[6];
+        p[0] = 0x00;
+        p[1] = 0x01;
+        BinaryPrimitives.WriteUInt16LittleEndian(p.AsSpan(2, 2), seconds);
+        return new Pocket3WifiCommand(0x02, 0x4A, p, ReceiverType: 0x01, ReceiverId: 0, CmdType: 2,
+            Label: seconds > 0 ? $"机内倒计时 {seconds}s (02/4A)" : "机内倒计时 关 (02/4A)");
+    }
 
     /// <summary>Sets video format via 02/18: [res][fps][00][slowMo][00]. Use slowMo=0x04 (4x/120fps) or 0x08 (8x/240fps) in Slow Motion mode.</summary>
     public static Pocket3WifiCommand SetVideoFormat(byte resCode, byte fpsCode, byte slowMo = 0x00, string label = "") =>
@@ -262,6 +326,27 @@ public static class Pocket3WifiCommands
         var p = Convert.FromHexString("4A040E1001000000000001000000");
         p[4] = counter;
         return new Pocket3WifiCommand(0x00, 0x26, p, Label: $"相册释放 00/26 4A04 ctr={counter}");
+    }
+
+    /// <summary>
+    /// Delete a single media file by manifest handle (DUML 00/28, 18 bytes):
+    /// 01 &lt;handle:u32-LE&gt; &lt;counter:u32-LE&gt; 00 01 00 00 00 01 01 00 00.
+    /// Capture-verified payload (reply 0000 = OK, 00D6 = no such handle). Never auto-retry on timeout.
+    /// </summary>
+    public static Pocket3WifiCommand MediaDeleteRequest(uint handle, uint counter)
+    {
+        var p = new byte[18];
+        p[0] = 0x01;
+        BinaryPrimitives.WriteUInt32LittleEndian(p.AsSpan(1, 4), handle);
+        BinaryPrimitives.WriteUInt32LittleEndian(p.AsSpan(5, 4), counter);
+        p[9] = 0x00;
+        BinaryPrimitives.WriteUInt32LittleEndian(p.AsSpan(10, 4), 1u);
+        p[14] = 0x01;
+        p[15] = 0x01;
+        p[16] = 0x00;
+        p[17] = 0x00;
+        return new Pocket3WifiCommand(0x00, 0x28, p, ReceiverType: 0x01, ReceiverId: 0, CmdType: 2,
+            Label: $"删除文件 00/28 handle=0x{handle:X8} ctr={counter}");
     }
 
     public static Pocket3WifiCommand KeyedParam(ushort pid, byte[] value, string label)
@@ -410,20 +495,9 @@ public static class Pocket3WifiCommands
         {
             case "cam_video_param_v2" when v.Length >= 9:
                 t.VideoResolutionCode = v[0];
-                t.VideoResolution = v[0] switch
-                {
-                    0x0A => "1080p", 0x2D => "2.7K", 0x10 => "4K",
-                    0x42 => "9:16 1080p", 0x43 => "9:16 2.7K", 0x6C => "9:16 3K",
-                    0x69 => "1:1 1080p", 0x6A => "1:1 2160p", 0x6B => "1:1 3K",
-                    _ => $"0x{v[0]:X2}",
-                };
+                t.VideoResolution = VideoResolutionName(v[0]);
                 t.VideoFrameRateCode = v[1];
-                t.VideoFrameRate = v[1] switch
-                {
-                    0x01 => "24fps", 0x02 => "25fps", 0x03 => "30fps", 0x04 => "48fps",
-                    0x05 => "50fps", 0x06 => "60fps", 0x07 => "120fps", 0x08 => "240fps",
-                    _ => $"0x{v[1]:X2}",
-                };
+                t.VideoFrameRate = VideoFrameRateName(v[1]);
                 t.VideoCompression = v[8] switch { 0x00 => "H.264", 0x01 => "HEVC", _ => $"0x{v[8]:X2}" };
                 break;
             case "cam_sensor_aspect_ratio" when v.Length >= 1:
@@ -440,6 +514,18 @@ public static class Pocket3WifiCommands
                 break;
             case "cam_lens_state" when v.Length >= 1:
                 t.FocusMode = v[0] switch { 0xB1 => "AF-S", 0xB2 => "AF-C", _ => $"0x{v[0]:X2}" };
+                if (v.Length >= 16)
+                {
+                    ushort zMin = BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(10, 2));
+                    ushort zMax = BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(12, 2));
+                    ushort zCur = BinaryPrimitives.ReadUInt16LittleEndian(v.AsSpan(14, 2));
+                    if (zMin > 0 && zMax >= zMin && zCur >= zMin && zCur <= zMax * 2)
+                    {
+                        t.ZoomMinPos = zMin;
+                        t.ZoomMaxPos = zMax;
+                        t.ZoomCurrentPos = zCur;
+                    }
+                }
                 break;
             case "cam_photo_param" when v.Length >= 13:
                 t.PhotoFrame = v[1] switch { 0x01 => "16:9", 0x03 => "1:1", _ => $"0x{v[1]:X2}" };
@@ -466,8 +552,40 @@ public static class Pocket3WifiCommands
             case "cam_smart_gimbal_mode" when v.Length >= 1:
                 t.SmartGimbalModeHex = Convert.ToHexString(v);
                 break;
+            case "shutter_param":
+                t.RawShutterParamHex = Convert.ToHexString(v);
+                break;
+            case "camcap_video_format" when v.Length >= 4:
+                t.RawVideoCapHex = Convert.ToHexString(v);
+                if (v[0] == 0x01)
+                {
+                    int count = v[3];
+                    if (count > 0 && 4 + count * 3 <= v.Length)
+                    {
+                        var pairs = new (byte ResCode, byte FpsCode, byte Flags)[count];
+                        for (int i = 0; i < count; i++)
+                            pairs[i] = (v[4 + i * 3], v[4 + i * 3 + 1], v[4 + i * 3 + 2]);
+                        t.SupportedVideoFormats = pairs;
+                    }
+                }
+                break;
         }
     }
+
+    public static string VideoResolutionName(byte code) => code switch
+    {
+        0x0A => "1080p", 0x2D => "2.7K", 0x10 => "4K",
+        0x42 => "9:16 1080p", 0x43 => "9:16 2.7K", 0x6C => "9:16 3K",
+        0x69 => "1:1 1080p", 0x6A => "1:1 2160p", 0x6B => "1:1 3K",
+        _ => $"0x{code:X2}",
+    };
+
+    public static string VideoFrameRateName(byte code) => code switch
+    {
+        0x01 => "24fps", 0x02 => "25fps", 0x03 => "30fps", 0x04 => "48fps",
+        0x05 => "50fps", 0x06 => "60fps", 0x07 => "120fps", 0x08 => "240fps",
+        _ => $"0x{code:X2}",
+    };
 
     public static string ShootingModeName(byte? code) => code switch
     {
