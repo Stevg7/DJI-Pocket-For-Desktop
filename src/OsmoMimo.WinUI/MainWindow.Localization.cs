@@ -232,6 +232,7 @@ public sealed partial class MainWindow
 
         UpdateModelBadge();
         StatusPillText.Text = _connected ? Loc.T("status_connected") : Loc.T("status_disconnected");
+        if (_wifi.IsConnected) UpdateWifiStatusPill(true);
 
         // Toolbar
         if (_formatTree.Count == 0) ResBtn.Content = Loc.T("res_placeholder");
@@ -255,8 +256,6 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(PillFlip, Loc.T("tip_selfie"));
         TxtDockBox.Text = Loc.T("dock_box");
         ToolTipService.SetToolTip(PillBoxTrack, Loc.T("tip_box"));
-        TxtDockCoop.Text = Loc.T("dock_coop");
-        ToolTipService.SetToolTip(PillCoopTrack, Loc.T("tip_coop"));
         SyncTimerButton(_settings.Recording.SnapshotTimerSec);
         ToolTipService.SetToolTip(PillTimer, Loc.T("tip_timer"));
         ToolTipService.SetToolTip(BtnSnapshot, Loc.T("tip_snapshot"));
@@ -265,7 +264,7 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(PillMute, Loc.T("tip_mute"));
         TxtDockVcam.Text = Loc.T("dock_vcam");
         ToolTipService.SetToolTip(PillVcam, Loc.T("tip_vcam"));
-        PillMirror.Content = Loc.T("dock_mirror");
+        PillMirrorText.Text = Loc.T("dock_mirror");
         TxtDockGrid.Text = Loc.T("dock_grid");
         ToolTipService.SetToolTip(PillGrid, Loc.T("tip_grid"));
 
@@ -415,6 +414,7 @@ public sealed partial class MainWindow
         _pip?.RefreshLocalization();
         FooterShortcuts.Text = Loc.T("footer_shortcuts");
         if (_formatTree.Count > 0) RebuildResFlyoutLocalization();
+        UpdateProtocolControlStates();
 
         _suppressUiEvents = prevSuppress;
     }

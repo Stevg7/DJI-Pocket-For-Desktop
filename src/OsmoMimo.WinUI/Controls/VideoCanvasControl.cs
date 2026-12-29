@@ -26,6 +26,7 @@ public sealed class VideoCanvasControl : Grid
     public event Action<double>? ZoomWheelRequested;
     public event Action<NormRect>? RoiSelected;
     public event Action<double, double>? DoubleClickTarget;
+    public event Action<double, double>? PointClicked;
 
     private readonly Image _videoImage;
     private readonly Canvas _overlay;
@@ -52,9 +53,12 @@ public sealed class VideoCanvasControl : Grid
     private (double X, double Y)? _trackTarget;
     private (int W, int H) _frameDims;
     private bool _boxSelectMode;
+    private bool _tapFocusMode;
     private bool _dragInverted;
     private bool _showDragIndicator = true;
     private bool _loading;
+    private WpfPoint? _focusPointNorm;
+    private readonly DispatcherTimer _focusReticleTimer = new() { Interval = TimeSpan.FromMilliseconds(1200) };
 
     // Pointer interaction states
     private bool _gimbalDragging;
@@ -69,6 +73,12 @@ public sealed class VideoCanvasControl : Grid
     {
         get => _boxSelectMode;
         set { _boxSelectMode = value; RedrawOverlay(); }
+    }
+
+    public bool TapFocusMode
+    {
+        get => _tapFocusMode;
+        set { _tapFocusMode = value; if (!value) { _focusPointNorm = null; _focusReticleTimer.Stop(); } RedrawOverlay(); }
     }
 
     public bool DragInverted
@@ -197,6 +207,12 @@ public sealed class VideoCanvasControl : Grid
         PointerCaptureLost += OnPointerReleased;
         PointerWheelChanged += OnWheelChanged;
         DoubleTapped += OnDoubleTapped;
+        _focusReticleTimer.Tick += (_, _) =>
+        {
+            _focusReticleTimer.Stop();
+            _focusPointNorm = null;
+            RedrawOverlay();
+        };
     }
 
     public void SetPlaceholder(string text)
@@ -304,6 +320,7 @@ public sealed class VideoCanvasControl : Grid
             _videoImage.Source = _wb;
             _placeholderText.Visibility = Visibility.Collapsed;
             ComputeDrawRect();
+            RedrawOverlay();
         }
         using var bgra = new Mat();
         Cv2.CvtColor(bgr, bgra, ColorConversionCodes.BGR2BGRA);
@@ -411,6 +428,16 @@ public sealed class VideoCanvasControl : Grid
         {
             _gimbalDragging = false;
             DragVectorChanged?.Invoke(0, 0);
+            double dx = _dragCurrent.X - _dragAnchor.X;
+            double dy = _dragCurrent.Y - _dragAnchor.Y;
+            if (_tapFocusMode && Math.Sqrt(dx * dx + dy * dy) < 8.0)
+            {
+                var p = NormalizePoint(_dragCurrent);
+                _focusPointNorm = p;
+                _focusReticleTimer.Stop();
+                _focusReticleTimer.Start();
+                PointClicked?.Invoke(p.X, p.Y);
+            }
         }
         else if (_roiDragging)
         {
@@ -547,6 +574,19 @@ public sealed class VideoCanvasControl : Grid
             Canvas.SetLeft(hint, Math.Max(12, r.X + r.Width * 0.5 - 108));
             Canvas.SetTop(hint, r.Y + 14);
             _overlay.Children.Add(hint);
+        }
+
+        // 4b) Brief tap-focus / spot-metering reticle
+        if (_focusPointNorm.HasValue)
+        {
+            double fx = r.X + _focusPointNorm.Value.X * r.Width;
+            double fy = r.Y + _focusPointNorm.Value.Y * r.Height;
+            var fBrush = new SolidColorBrush(Color.FromArgb(235, 255, 200, 64));
+            AddRect(fx - 20, fy - 20, 40, 40, fBrush, thickness: 1.8);
+            AddLine(fx - 26, fy, fx - 14, fy, fBrush, 1.5);
+            AddLine(fx + 14, fy, fx + 26, fy, fBrush, 1.5);
+            AddLine(fx, fy - 26, fx, fy - 14, fBrush, 1.5);
+            AddLine(fx, fy + 14, fx, fy + 26, fBrush, 1.5);
         }
 
         // 5) Circular gimbal drag reticle (respects ShowDragIndicator toggle)

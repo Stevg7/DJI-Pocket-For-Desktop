@@ -111,6 +111,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         InitializeControlsFromSettings();
         ApplyLocalization();
         WireEvents();
+        InitWifiUi();
 
         _renderTimer.Interval = TimeSpan.FromMilliseconds(16);
         _renderTimer.Tick += (_, _) => OnRenderTick();
@@ -531,6 +532,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
                 {
                     SetConnectedUi(false, Loc.T("status_disconnected"));
                     UpdateModelBadge();
+                    UpdateProtocolControlStates();
                     CanvasView.SetLoading(false);
                     SetStatus(probe.Error, true);
                     _hotplugTimer.Start();
@@ -542,6 +544,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
                 UpdateModelBadge();
                 UpdateModelProfileNote();
                 ApplyAxisCapabilities(probe);
+                UpdateProtocolControlStates();
+                if (_wifi.IsConnected) UpdateWifiStatusPill(true);
                 PopulateFormatTree(probe.Formats);
                 _settings.PreferredVideoDevice = probe.Name;
                 _settings.Save();
@@ -815,6 +819,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _capture.Stop();
         SetConnectedUi(false, Loc.T("status_disconnected"));
         UpdateModelBadge();
+        UpdateProtocolControlStates();
+        if (_wifi.IsConnected) UpdateWifiStatusPill(true);
         CanvasView.ClearFrame();
         CanvasView.SetLoading(false);
         SetStatus(Loc.F("st_device_lost", reason), true);
@@ -918,9 +924,12 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _countdownTimer.Stop();
         _flashTimer.Stop();
         _switchWatchdog.Stop();
+        _albumWin?.Close();
         _pip?.Close();
         _recorder.Dispose();
         _vcam.Dispose();
+        _ble.Dispose();
+        _wifi.Dispose();
         _capture.Dispose();
         _hw.Dispose();
         _tracker.Dispose();

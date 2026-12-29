@@ -22,6 +22,7 @@ x86/
 **/config/settings.json.tmp
 **/config/last_crash.log
 **/config/diag_*.txt
+**/config/logs/
 *.lnk
 
 # Legacy Python environment, caches & prebuilt helper

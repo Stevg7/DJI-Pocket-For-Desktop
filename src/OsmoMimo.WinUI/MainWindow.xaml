@@ -174,7 +174,7 @@
         <Grid Grid.Row="2" Margin="12,0,12,0" ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="InspectorCol" Width="424" />
+                <ColumnDefinition x:Name="InspectorCol" Width="448" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT: ROUNDED VIDEO VIEWPORT + SCOPES + FLOATING FLUENT DOCK -->
@@ -241,10 +241,12 @@
                                 <TextBlock x:Name="TxtDockBox" Text="框选" />
                             </StackPanel>
                         </ToggleButton>
-                        <ToggleButton x:Name="PillCoopTrack" Style="{StaticResource FluentDockToggleStyle}" Click="OnCoopToggle">
-                            <TextBlock x:Name="TxtDockCoop" Text="机内跟随" />
+                        <ToggleButton x:Name="PillTimer" Style="{StaticResource FluentDockToggleStyle}" Click="OnCycleTimerClick">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon Glyph="&#xE916;" FontSize="12" />
+                                <TextBlock x:Name="PillTimerText" Text="定时关" />
+                            </StackPanel>
                         </ToggleButton>
-                        <ToggleButton x:Name="PillTimer" Content="定时关" Style="{StaticResource FluentDockToggleStyle}" Click="OnCycleTimerClick" />
                         <controls:RoundActionButton x:Name="BtnSnapshot" IsRecordMode="False" Margin="6,0,2,0" />
                         <controls:RoundActionButton x:Name="BtnRecord" IsRecordMode="True" Margin="2,0,6,0" />
                         <ToggleButton x:Name="PillMute" Style="{StaticResource FluentDockToggleStyle}" Click="OnMuteToggle">
@@ -259,7 +261,12 @@
                                 <TextBlock x:Name="TxtDockVcam" Text="虚拟相机" />
                             </StackPanel>
                         </ToggleButton>
-                        <ToggleButton x:Name="PillMirror" Content="镜像" Style="{StaticResource FluentDockToggleStyle}" Click="OnMirrorToggle" />
+                        <ToggleButton x:Name="PillMirror" Style="{StaticResource FluentDockToggleStyle}" Click="OnMirrorToggle">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <PathIcon Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center" Data="F0 M5.5,1 L6.5,1 L6.5,11 L5.5,11 Z M4.5,2 L0.2,10 L4.5,10 Z M7.5,2 L11.8,10 L7.5,10 Z M8.5,5.8 L10.2,9.0 L8.5,9.0 Z" />
+                                <TextBlock x:Name="PillMirrorText" Text="镜像" />
+                            </StackPanel>
+                        </ToggleButton>
                         <Button x:Name="PillGrid" Style="{StaticResource FluentDockButtonStyle}" Click="OnCycleGridClick">
                             <StackPanel Orientation="Horizontal" Spacing="5">
                                 <FontIcon Glyph="&#xE80A;" FontSize="12" />
@@ -280,33 +287,39 @@
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
                     <!-- Native WinUI 3 SelectorBar -->
                     <Border Grid.Row="0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="4,4">
                         <SelectorBar x:Name="InspectorSelector" SelectionChanged="OnSelectorBarChanged" HorizontalAlignment="Stretch">
-                            <SelectorBarItem x:Name="SelGimbal" Text="云台" IsSelected="True" Padding="6,6">
+                            <SelectorBarItem x:Name="SelGimbal" Text="云台" IsSelected="True" Padding="4,6">
                                 <SelectorBarItem.Icon>
                                     <FontIcon Glyph="&#xE777;" FontSize="12" />
                                 </SelectorBarItem.Icon>
                             </SelectorBarItem>
-                            <SelectorBarItem x:Name="SelImage" Text="画面" Padding="6,6">
+                            <SelectorBarItem x:Name="SelImage" Text="画面" Padding="4,6">
                                 <SelectorBarItem.Icon>
                                     <FontIcon Glyph="&#xE790;" FontSize="12" />
                                 </SelectorBarItem.Icon>
                             </SelectorBarItem>
-                            <SelectorBarItem x:Name="SelTracking" Text="追踪" Padding="6,6">
+                            <SelectorBarItem x:Name="SelTracking" Text="追踪" Padding="4,6">
                                 <SelectorBarItem.Icon>
                                     <FontIcon Glyph="&#xE7C4;" FontSize="12" />
                                 </SelectorBarItem.Icon>
                             </SelectorBarItem>
-                            <SelectorBarItem x:Name="SelOutput" Text="输出" Padding="6,6">
+                            <SelectorBarItem x:Name="SelOutput" Text="输出" Padding="4,6">
                                 <SelectorBarItem.Icon>
                                     <FontIcon Glyph="&#xE74E;" FontSize="12" />
                                 </SelectorBarItem.Icon>
                             </SelectorBarItem>
-                            <SelectorBarItem x:Name="SelSettings" Text="设置" Padding="6,6">
+                            <SelectorBarItem x:Name="SelWifi" Text="Wi-Fi" Padding="4,6">
+                                <SelectorBarItem.Icon>
+                                    <FontIcon Glyph="&#xE701;" FontSize="12" />
+                                </SelectorBarItem.Icon>
+                            </SelectorBarItem>
+                            <SelectorBarItem x:Name="SelSettings" Text="设置" Padding="4,6">
                                 <SelectorBarItem.Icon>
                                     <FontIcon Glyph="&#xE713;" FontSize="12" />
                                 </SelectorBarItem.Icon>
@@ -314,8 +327,18 @@
                         </SelectorBar>
                     </Border>
 
+                    <!-- Protocol Mode Banner -->
+                    <InfoBar x:Name="WifiModeBanner"
+                             Grid.Row="1"
+                             Margin="10,8,10,0"
+                             IsOpen="False"
+                             IsClosable="False"
+                             Severity="Informational"
+                             Title="Wi-Fi (DUML) 连接模式"
+                             Message="已自动禁用 USB/UVC 专属功能，仅保留通用与 Wi-Fi 功能" />
+
                     <!-- TAB 1: GIMBAL -->
-                    <ScrollViewer x:Name="TabGimbal" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="TabGimbal" Grid.Row="2" VerticalScrollBarVisibility="Auto">
                         <StackPanel Padding="10,8,10,10" Spacing="6">
                             <InfoBar x:Name="CoopBanner"
                                      IsOpen="False"
@@ -330,9 +353,12 @@
                                       Collapsed="OnJoystickExpanderChanged">
                                 <Expander.Header>
                                     <Grid Padding="0,2">
-                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock x:Name="SecJoystick" Text="虚拟摇杆" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                                                <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="PoseReadout"
                                                    Text="P:0°  T:0°  R:0°  Z:1.00×"
@@ -353,34 +379,24 @@
                                 </Expander.Content>
                             </Expander>
 
+                            <!-- Shared Quick Actions & Canvas Drag -->
                             <Border Style="{StaticResource FluentCardStyle}" Padding="10,8">
-                                <Grid ColumnSpacing="6" RowSpacing="6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Button x:Name="BtnGRecenter" Grid.Row="0" Grid.Column="0" Content="一键回中" HorizontalAlignment="Stretch" Style="{StaticResource FluentAmberButtonStyle}" Click="OnRecenterClick" />
-                                    <Button x:Name="BtnGFlip" Grid.Row="0" Grid.Column="1" Content="180° 自拍" HorizontalAlignment="Stretch" Click="OnSelfieFlipClick" />
-                                    <Button x:Name="BtnGRoll0" Grid.Row="1" Grid.Column="0" Content="滚转归零" HorizontalAlignment="Stretch" Click="OnRollZeroClick" />
-                                    <Button x:Name="BtnGZoom1" Grid.Row="1" Grid.Column="1" Content="变焦 1×" HorizontalAlignment="Stretch" Click="OnZoomResetClick" />
-                                </Grid>
-                            </Border>
-
-                            <Border Style="{StaticResource FluentCardStyle}" Padding="12,8">
-                                <StackPanel Spacing="2">
-                                    <TextBlock x:Name="SecAxes" Text="三轴姿态与数码变焦" Style="{StaticResource FluentSectionHeaderStyle}" Margin="0,0,0,2" />
-                                    <controls:StudioSlider x:Name="SlPan" />
-                                    <controls:StudioSlider x:Name="SlTilt" />
-                                    <controls:StudioSlider x:Name="SlRoll" />
-                                    <controls:StudioSlider x:Name="SlZoom" />
-                                    <controls:StudioSlider x:Name="SlSpeed" />
-
+                                <StackPanel Spacing="6">
+                                    <Grid>
+                                        <TextBlock Text="快捷操作与画面拖动" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="BtnGRecenter" Grid.Column="0" Content="一键回中" HorizontalAlignment="Stretch" Style="{StaticResource FluentAmberButtonStyle}" Click="OnRecenterClick" />
+                                        <Button x:Name="BtnGFlip" Grid.Column="1" Content="180° 自拍" HorizontalAlignment="Stretch" Click="OnSelfieFlipClick" />
+                                    </Grid>
                                     <Border Style="{StaticResource FluentDividerStyle}" />
-
                                     <Grid Margin="0,2,0,0">
                                         <TextBlock x:Name="LblDragInvert" Text="画面拖动反向" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
@@ -396,11 +412,43 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource FluentCardStyle}" Padding="12,8">
+                            <!-- USB (UVC) Precision Axes & Zoom Card -->
+                            <Border x:Name="UsbGimbalCard" Style="{StaticResource FluentCardStyle}" Padding="12,8">
+                                <StackPanel Spacing="4">
+                                    <Grid>
+                                        <TextBlock x:Name="SecAxes" Text="三轴姿态与数码变焦" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentAmberBg}" BorderBrush="{ThemeResource FluentAmberBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="USB / UVC" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <Grid ColumnSpacing="6" Margin="0,2,0,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="BtnGRoll0" Grid.Column="0" Content="滚转归零" HorizontalAlignment="Stretch" Click="OnRollZeroClick" />
+                                        <Button x:Name="BtnGZoom1" Grid.Column="1" Content="变焦 1×" HorizontalAlignment="Stretch" Click="OnZoomResetClick" />
+                                    </Grid>
+                                    <controls:StudioSlider x:Name="SlPan" />
+                                    <controls:StudioSlider x:Name="SlTilt" />
+                                    <controls:StudioSlider x:Name="SlRoll" />
+                                    <controls:StudioSlider x:Name="SlZoom" />
+                                    <controls:StudioSlider x:Name="SlSpeed" />
+                                    <TextBlock x:Name="UsbGimbalHint" Text="Wi-Fi 模式仅支持速度摇杆与回中/自拍，不支持绝对角度、滚转归零与变焦" Style="{StaticResource FluentSubtleCaptionStyle}" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- USB (UVC) Presets Card -->
+                            <Border x:Name="UsbPresetsCard" Style="{StaticResource FluentCardStyle}" Padding="12,8">
                                 <StackPanel Spacing="6">
                                     <Grid>
-                                        <TextBlock x:Name="SecPresets" Text="预设机位" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
-                                        <Button HorizontalAlignment="Right" Padding="8,3" FontSize="11" Click="OnSavePresetClick">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SecPresets" Text="预设机位" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                            <Border Background="{ThemeResource FluentAmberBg}" BorderBrush="{ThemeResource FluentAmberBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                                <TextBlock Text="USB / UVC" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <Button x:Name="BtnSavePreset" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Click="OnSavePresetClick">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <FontIcon Glyph="&#xE710;" FontSize="10" />
                                                 <TextBlock x:Name="TxtSavePreset" Text="保存当前" />
@@ -420,11 +468,16 @@
                     </ScrollViewer>
 
                     <!-- TAB 2: IMAGE -->
-                    <ScrollViewer x:Name="TabImage" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="TabImage" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Padding="10,10,10,14" Spacing="8">
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecColorLut" Text="色彩还原与 3D LUT" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecColorLut" Text="色彩还原与 3D LUT" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <Grid ColumnSpacing="4">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -452,7 +505,12 @@
                             <Expander IsExpanded="True" Style="{StaticResource FluentExpanderStyle}">
                                 <Expander.Header>
                                     <Grid>
-                                        <TextBlock x:Name="SecColorGrade" Text="实时调色" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <TextBlock x:Name="SecColorGrade" Text="实时调色" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                            <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
+                                                <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </Border>
+                                        </StackPanel>
                                         <Button x:Name="BtnResetColor" Content="重置" HorizontalAlignment="Right" Padding="8,2" FontSize="11" Margin="0,0,8,0" Click="OnResetColorClick" />
                                     </Grid>
                                 </Expander.Header>
@@ -472,7 +530,12 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecMonitor" Text="专业监看辅助" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecMonitor" Text="专业监看辅助" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
@@ -517,7 +580,12 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecTransform" Text="画面翻转与旋转" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecTransform" Text="画面翻转与旋转" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <Grid ColumnSpacing="6">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -534,11 +602,17 @@
                     </ScrollViewer>
 
                     <!-- TAB 3: TRACKING -->
-                    <ScrollViewer x:Name="TabTracking" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="TabTracking" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Padding="10,10,10,14" Spacing="8">
-                            <Border Style="{StaticResource FluentCardStyle}">
+                            <!-- USB (UVC) PC-side Tracker -->
+                            <Border x:Name="UsbTrackCard" Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecPcTrack" Text="电脑端物体追踪" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecPcTrack" Text="电脑端物体追踪" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentAmberBg}" BorderBrush="{ThemeResource FluentAmberBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="USB / UVC" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" />
+                                        </Border>
+                                    </Grid>
                                     <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="10,6">
                                         <TextBlock x:Name="TrackStatusLbl" Text="状态：待命" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                     </Border>
@@ -583,9 +657,15 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource FluentCardStyle}">
+                            <!-- USB (UVC) ActiveTrack Coop -->
+                            <Border x:Name="UsbCoopCard" Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecCoop" Text="机内 ActiveTrack 协同" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecCoop" Text="机内 ActiveTrack 协同" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentAmberBg}" BorderBrush="{ThemeResource FluentAmberBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="USB / UVC" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" />
+                                        </Border>
+                                    </Grid>
                                     <TextBlock x:Name="DescCoop" Text="先在相机触屏上双击目标，再开启协同模式；电脑端会让出三轴控制并实时同步姿态。" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     <Grid ColumnSpacing="6">
                                         <Grid.ColumnDefinitions>
@@ -601,12 +681,18 @@
                     </ScrollViewer>
 
                     <!-- TAB 4: OUTPUT -->
-                    <ScrollViewer x:Name="TabOutput" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <ScrollViewer x:Name="TabOutput" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Padding="10,10,10,14" Spacing="8">
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecAudio" Text="音频监看" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecAudio" Text="音频监看" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用 · 本地" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <ComboBox x:Name="AudioCombo" HorizontalAlignment="Stretch" SelectionChanged="OnAudioDeviceChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                    <TextBlock x:Name="WifiOutputAudioNote" Text="注：Wi-Fi 图传不含相机音频，此处仅监看/录制电脑端所选麦克风" Style="{StaticResource FluentSubtleCaptionStyle}" Visibility="Collapsed" />
                                     <controls:AudioMeterControl x:Name="AudioMeter" />
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -621,7 +707,13 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecRecord" Text="本地视频录制" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecRecord" Text="本地视频录制" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用 · 本地" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock x:Name="WifiOutputRecNote" Text="注：Wi-Fi 单连时底部红/白圆钮直接触发机内录像/拍照（右键可本地录屏/截图）；此处为电脑本地录像设置" Style="{StaticResource FluentSubtleCaptionStyle}" Visibility="Collapsed" />
                                     <Grid ColumnSpacing="5">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -656,7 +748,12 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecSnapshot" Text="截图保存" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecSnapshot" Text="截图保存" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用 · 本地" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <Grid ColumnSpacing="5">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -690,7 +787,12 @@
 
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecVcam" Text="虚拟摄像头输出" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecVcam" Text="虚拟摄像头输出" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用 · 本地" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
                                     <TextBlock x:Name="DescVcam" Text="将调色、LUT、翻转后的实时画面直接输出至 OBS Virtual Camera，供会议、直播软件调用。" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     <ToggleButton x:Name="BtnVcam" Content="开启虚拟摄像头输出" HorizontalAlignment="Stretch" Click="OnVcamToggle" />
                                 </StackPanel>
@@ -698,13 +800,385 @@
                         </StackPanel>
                     </ScrollViewer>
 
-                    <!-- TAB 5: SETTINGS -->
-                    <ScrollViewer x:Name="TabSettings" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <!-- TAB 5: WI-FI (DUML) — All Wi-Fi features consolidated -->
+                    <ScrollViewer x:Name="TabWifi" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                         <StackPanel Padding="10,10,10,14" Spacing="8">
-                            <!-- Camera Model & Video Device Card -->
+                            <!-- Wireless hardware capability warning -->
+                            <InfoBar x:Name="WirelessCapBanner" IsOpen="False" IsClosable="False" Severity="Warning">
+                                <InfoBar.ActionButton>
+                                    <Button x:Name="BtnRecheckWireless" Content="重新检测" Click="OnRecheckWirelessClick" />
+                                </InfoBar.ActionButton>
+                            </InfoBar>
+
+                            <!-- 1. Wi-Fi Direct Connection Card (3-Step Guided Flow) -->
                             <Border Style="{StaticResource FluentCardStyle}">
+                                <StackPanel Spacing="9">
+                                    <Grid>
+                                        <TextBlock Text="Wi-Fi 连接向导（BLE + DUML）" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Text="按顺序完成 ① → ② → ③ 即可直连 Pocket（高亮按钮为当前建议步骤）" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+
+                                    <!-- Step 1: BLE Wake -->
+                                    <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,7">
+                                        <StackPanel Spacing="5">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="① 蓝牙唤醒热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="Step1Badge" Grid.Column="1" Text="建议操作" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Button x:Name="BtnBleWake" Content="扫描并唤醒热点" Style="{StaticResource AccentButtonStyle}" FontSize="11.5" HorizontalAlignment="Stretch" Click="OnBleWakeClick" />
+                                            <TextBlock x:Name="BleStatusText" Text="蓝牙：未扫描（先开机 Pocket 并靠近电脑，在机身屏幕确认配对）" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Step 2: Join Camera Hotspot -->
+                                    <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,7">
+                                        <StackPanel Spacing="5">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="② 连接相机热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="Step2Badge" Grid.Column="1" Text="待唤醒" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="5">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BtnBleJoinAp" Grid.Column="0" Content="加入相机热点" FontSize="11.5" IsEnabled="False" HorizontalAlignment="Stretch" Click="OnBleJoinApClick" />
+                                                <Button x:Name="BtnBleCopyPass" Grid.Column="1" Content="复制密码" FontSize="11.5" IsEnabled="False" Click="OnBleCopyPassClick" />
+                                            </Grid>
+                                            <TextBlock x:Name="Step2HintText" Text="加入热点会暂时断开外网；若自动加入失败，可点「复制密码」去系统 Wi-Fi 手动连接" FontSize="10.5" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- Step 3: Start Control & Live View -->
+                                    <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,7">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="③ 开始控制与图传" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="Step3Badge" Grid.Column="1" Text="未连接" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="启用 Wi-Fi 图传 (H.264)" FontSize="11.5" VerticalAlignment="Center" />
+                                                <ToggleSwitch x:Name="ChkWifiLiveView" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" Toggled="OnWifiLiveViewOptionToggled" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="使用 Wi-Fi 画面预览" FontSize="11.5" VerticalAlignment="Center" />
+                                                <ToggleSwitch x:Name="ChkWifiUseVideo" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" Toggled="OnWifiUseVideoToggled" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BtnWifiConnect" Grid.Column="0" Content="连接控制 / 图传" FontSize="11.5" HorizontalAlignment="Stretch" Click="OnWifiConnectClick" />
+                                                <Button x:Name="BtnWifiDisconnect" Grid.Column="1" Content="断开" FontSize="11.5" MinWidth="74" IsEnabled="False" Click="OnWifiDisconnectClick" />
+                                            </Grid>
+                                            <TextBlock Text="注意：本按钮不会连接 Wi-Fi 热点，请先完成 ① ② 或在系统 Wi-Fi 中手动连上 Pocket" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Expander IsExpanded="False" Style="{StaticResource FluentExpanderStyle}">
+                                        <Expander.Header>
+                                            <TextBlock Text="高级连接参数（IP / PIN）" FontSize="11.5" FontWeight="SemiBold" />
+                                        </Expander.Header>
+                                        <Expander.Content>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="92" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="IP" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBox x:Name="WifiIpEdit" Grid.Column="1" PlaceholderText="192.168.2.1" FontFamily="Cascadia Mono, Consolas" FontSize="12" />
+                                                <TextBlock Grid.Column="2" Text="PIN" FontSize="12" VerticalAlignment="Center" />
+                                                <PasswordBox x:Name="WifiPinEdit" Grid.Column="3" PlaceholderText="osmo" Password="osmo" FontSize="12" />
+                                            </Grid>
+                                        </Expander.Content>
+                                    </Expander>
+
+                                    <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,6">
+                                        <TextBlock x:Name="WifiStatusText" Text="状态：未连接（日志与调试工具已移至「设置」页）" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 2. Shooting Mode & Album Card -->
+                            <Border x:Name="WifiModeCard" Style="{StaticResource FluentCardStyle}">
+                                <StackPanel Spacing="7">
+                                    <Grid>
+                                        <TextBlock Text="拍摄模式与相册（DUML）" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <Border x:Name="WifiModeSummaryBorder" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,6">
+                                        <TextBlock x:Name="WifiModeSummaryText" Text="" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                    <Grid ColumnSpacing="4" RowSpacing="4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <ToggleButton x:Name="BtnWifiModeVideo" Grid.Row="0" Grid.Column="0" Content="视频" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="01" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModePhoto" Grid.Row="0" Grid.Column="1" Content="拍照" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="05" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModeSlowMo" Grid.Row="0" Grid.Column="2" Content="慢动作" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="00" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModeLowLight" Grid.Row="0" Grid.Column="3" Content="低光" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="28" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModeTimelapse" Grid.Row="1" Grid.Column="0" Content="延时" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="02" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModeHyperlapse" Grid.Row="1" Grid.Column="1" Content="移动延时" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="0A" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModeMotionlapse" Grid.Row="1" Grid.Column="2" Content="轨迹延时" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="18" Click="OnWifiModeClick" />
+                                        <ToggleButton x:Name="BtnWifiModePano" Grid.Row="1" Grid.Column="3" Content="全景" FontSize="11" Padding="4,5" HorizontalAlignment="Stretch" Tag="0C" Click="OnWifiModeClick" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="82" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="WifiVideoResCombo" Grid.Column="0" HorizontalAlignment="Stretch" FontSize="11" PointerWheelChanged="OnIgnoreComboWheel" />
+                                        <ComboBox x:Name="WifiVideoFpsCombo" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" PointerWheelChanged="OnIgnoreComboWheel" />
+                                        <Button x:Name="BtnWifiApplyFormat" Grid.Column="2" Content="应用规格" FontSize="11" Padding="8,4" Click="OnWifiApplyFormatClick" />
+                                    </Grid>
+                                    <Border x:Name="WifiSubModeReadbackBorder" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,5">
+                                        <TextBlock x:Name="WifiSubModeReadbackText" Text="" FontSize="10.5" FontFamily="Cascadia Mono, Consolas" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                                    </Border>
+                                    <Button x:Name="BtnWifiOpenAlbum" HorizontalAlignment="Stretch" Style="{StaticResource AccentButtonStyle}" Click="OnWifiOpenAlbumClick">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <FontIcon Glyph="&#xE8B9;" FontSize="12" />
+                                            <TextBlock Text="机内相册与回放" FontSize="11.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 3. Camera Parameters Expander -->
+                            <Expander x:Name="WifiCamExpander" IsExpanded="False" Style="{StaticResource FluentExpanderStyle}">
+                                <Expander.Header>
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <TextBlock Text="机内参数（DUML）" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                            <Border Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                                <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock x:Name="WifiCamConnBadge" Text="未连接" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    </Grid>
+                                </Expander.Header>
+                                <Expander.Content>
+                                    <StackPanel Spacing="7">
+                                        <Border x:Name="WifiCamReadbackBorder" Visibility="Collapsed" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,6">
+                                            <TextBlock x:Name="WifiCamReadbackText" Text="" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                        </Border>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="BtnWifiRec" Grid.Column="0" Content="开始录像 (机内)" HorizontalAlignment="Stretch" Style="{StaticResource FluentDangerButtonStyle}" Click="OnWifiRecClick" />
+                                            <Button x:Name="BtnWifiPhoto" Grid.Column="1" Content="拍照 (机内)" HorizontalAlignment="Stretch" Click="OnWifiPhotoClick" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="BtnWifiH264" Grid.Column="0" Content="H.264" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11" Click="OnWifiCodecClick" Tag="h264" />
+                                            <Button x:Name="BtnWifiHevc" Grid.Column="1" Content="HEVC" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11" Click="OnWifiCodecClick" Tag="hevc" />
+                                        </Grid>
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="产品展示模式" FontSize="12" VerticalAlignment="Center" />
+                                            <ToggleSwitch x:Name="ChkWifiShowcase" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" HorizontalAlignment="Right" Toggled="OnWifiShowcaseToggled" />
+                                        </Grid>
+                                        <Border Style="{StaticResource FluentDividerStyle}" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="Pro 模式（高级画面参数）" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" VerticalAlignment="Center" />
+                                            <ToggleSwitch x:Name="ChkWifiPro" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" HorizontalAlignment="Right" Toggled="OnWifiProToggled" />
+                                        </Grid>
+                                        <TextBlock x:Name="WifiProHintText" Text="" Visibility="Collapsed" Style="{StaticResource FluentSubtleCaptionStyle}" />
+                                        <StackPanel x:Name="WifiProPanel" Spacing="7">
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <ToggleButton x:Name="BtnWifiExpAuto" Grid.Column="0" Content="曝光 AUTO" HorizontalAlignment="Stretch" Click="OnWifiExpModeClick" Tag="auto" />
+                                                <ToggleButton x:Name="BtnWifiExpManual" Grid.Column="1" Content="曝光 M" HorizontalAlignment="Stretch" Click="OnWifiExpModeClick" Tag="manual" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="ISO" FontSize="12" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="WifiIsoCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiIsoChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                                <TextBlock Grid.Column="2" Text="上限" FontSize="12" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="WifiIsoMaxCombo" Grid.Column="3" HorizontalAlignment="Stretch" SelectionChanged="OnWifiIsoMaxChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="96" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="快门" FontSize="12" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="WifiShutterCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiShutterChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                                <TextBlock Grid.Column="2" Text="EV" FontSize="12" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="WifiEvCombo" Grid.Column="3" HorizontalAlignment="Stretch" SelectionChanged="OnWifiEvChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" Text="色温" FontSize="12" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="WifiWbCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiWbChanged" PointerWheelChanged="OnIgnoreComboWheel" />
+                                                <Button x:Name="BtnWifiAwb" Grid.Column="2" Content="AWB" Padding="10,4" Click="OnWifiAwbClick" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BtnWifiColorNormal" Grid.Column="0" Content="Normal" HorizontalAlignment="Stretch" Click="OnWifiColorClick" Tag="00" />
+                                                <Button x:Name="BtnWifiColorHlg" Grid.Column="1" Content="HLG" HorizontalAlignment="Stretch" Click="OnWifiColorClick" Tag="3C" />
+                                                <Button x:Name="BtnWifiColorDlog" Grid.Column="2" Content="D-Log M" HorizontalAlignment="Stretch" Click="OnWifiColorClick" Tag="3D" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BtnWifiAfS" Grid.Column="0" Content="AF-S" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11" Click="OnWifiFocusModeClick" Tag="afs" />
+                                                <Button x:Name="BtnWifiAfC" Grid.Column="1" Content="AF-C" HorizontalAlignment="Stretch" Padding="4,4" FontSize="11" Click="OnWifiFocusModeClick" Tag="afc" />
+                                            </Grid>
+                                            <Grid ColumnSpacing="6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BtnWifiAudioMono" Grid.Column="0" Content="单声道" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiAudioClick" Tag="mono" />
+                                                <Button x:Name="BtnWifiAudioStereo" Grid.Column="1" Content="立体声" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiAudioClick" Tag="stereo" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Expander.Content>
+                            </Expander>
+
+                            <!-- 4. Native ActiveTrack & Tap Focus Card -->
+                            <Border x:Name="WifiTrackCard" Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="8">
-                                    <TextBlock x:Name="SecModelDevice" Text="机型适配与视频设备" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock Text="机内跟随与点选对焦（DUML）" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <ToggleButton x:Name="ChkWifiBoxActiveTrack" Content="框选画面启用机内跟随" FontSize="11" HorizontalAlignment="Stretch" />
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="机内跟随模式" FontSize="11" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="WifiTrackModeCombo" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" PointerWheelChanged="OnIgnoreComboWheel" />
+                                    </Grid>
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.6*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ToggleButton x:Name="BtnWifiBoxSelect" Grid.Column="0" Content="框选目标" Height="32" HorizontalAlignment="Stretch" Background="{ThemeResource AccentFillColorDefaultBrush}" Foreground="#0A1412" FontWeight="SemiBold" Click="OnBoxSelectToggle" />
+                                        <Button x:Name="BtnWifiStopTrack" Grid.Column="1" Content="停止跟随" Height="32" FontSize="11" HorizontalAlignment="Stretch" Style="{StaticResource FluentDangerButtonStyle}" Click="OnWifiStopTrackClick" />
+                                        <Button x:Name="BtnWifiPollTrack" Grid.Column="2" Content="查状态" Height="32" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiPollTrackClick" />
+                                    </Grid>
+                                    <Border Style="{StaticResource FluentDividerStyle}" />
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ToggleButton x:Name="ChkWifiTapFocus" Grid.Column="0" Content="单击点选对焦" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiTapProbeToggled" />
+                                        <ToggleButton x:Name="ChkWifiTapMeter" Grid.Column="1" Content="单击区域对焦" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiTapProbeToggled" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 5. Wi-Fi Gimbal Mode Card -->
+                            <Border x:Name="WifiGimbalCard" Style="{StaticResource FluentCardStyle}" Padding="10,8">
+                                <StackPanel Spacing="6">
+                                    <Grid>
+                                        <TextBlock Text="云台工作模式" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="BtnWifiGimbalLock" Grid.Column="0" Content="云台锁定" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiGimbalLockClick" Tag="lock" />
+                                        <Button x:Name="BtnWifiGimbalFollow" Grid.Column="1" Content="云台跟随" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiGimbalLockClick" Tag="follow" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- TAB 6: SETTINGS -->
+                    <ScrollViewer x:Name="TabSettings" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Padding="10,10,10,14" Spacing="8">
+                            <!-- USB / UVC Camera Model, Device & Diagnostics Card -->
+                            <Border x:Name="UsbModelDeviceCard" Style="{StaticResource FluentCardStyle}">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock x:Name="SecModelDevice" Text="机型适配与视频设备" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentAmberBg}" BorderBrush="{ThemeResource FluentAmberBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="USB / UVC" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" />
+                                        </Border>
+                                    </Grid>
 
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -734,13 +1208,8 @@
                                                    Style="{StaticResource FluentSubtleCaptionStyle}"
                                                    TextWrapping="Wrap" />
                                     </Border>
-                                </StackPanel>
-                            </Border>
 
-                            <!-- Device & Diagnostics Card -->
-                            <Border Style="{StaticResource FluentCardStyle}">
-                                <StackPanel Spacing="10">
-                                    <TextBlock x:Name="SecDiag" Text="设备与诊断" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Border Style="{StaticResource FluentDividerStyle}" />
 
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -771,8 +1240,19 @@
                                             </StackPanel>
                                         </Button>
                                     </Grid>
+                                    <TextBlock x:Name="UsbModelDeviceHint" Text="Wi-Fi 连接期间已禁用 USB / UVC 设备控制，断开后恢复" Style="{StaticResource FluentSubtleCaptionStyle}" Visibility="Collapsed" />
+                                </StackPanel>
+                            </Border>
 
-                                    <Border Style="{StaticResource FluentDividerStyle}" />
+                            <!-- Device & Diagnostics Card -->
+                            <Border Style="{StaticResource FluentCardStyle}">
+                                <StackPanel Spacing="10">
+                                    <Grid>
+                                        <TextBlock x:Name="SecDiag" Text="设备与诊断" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
 
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -790,10 +1270,65 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- Wi-Fi Debug & Logs Card -->
+                            <Border Style="{StaticResource FluentCardStyle}">
+                                <StackPanel Spacing="8">
+                                    <Grid>
+                                        <TextBlock Text="Wi-Fi 调试与日志" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
+                                        </Border>
+                                    </Grid>
+                                    <TextBlock Text="查看 BLE/Wi-Fi 连接日志、重开图传或发送原始 DUML 调试命令。" Style="{StaticResource FluentSubtleCaptionStyle}" TextWrapping="Wrap" />
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="BtnWifiCopyLog" Grid.Column="0" Content="复制日志" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiCopyLogClick" />
+                                        <Button x:Name="BtnWifiOpenLog" Grid.Column="1" Content="日志目录" FontSize="11" HorizontalAlignment="Stretch" Click="OnWifiOpenLogClick" />
+                                        <Button x:Name="BtnWifiRestartLv" Grid.Column="2" Content="重开图传" FontSize="11" Click="OnWifiRestartLvClick" />
+                                    </Grid>
+                                    <Expander IsExpanded="False" Style="{StaticResource FluentExpanderStyle}">
+                                        <Expander.Header>
+                                            <TextBlock Text="连接日志与原始 DUML 调试" FontSize="12" FontWeight="SemiBold" />
+                                        </Expander.Header>
+                                        <Expander.Content>
+                                            <StackPanel Spacing="6">
+                                                <TextBox x:Name="WifiLogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Cascadia Mono, Consolas" FontSize="10.5" Height="160" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" PlaceholderText="连接后将在此实时显示握手、属性回读与 [RX] 原始应答…" />
+                                                <Border Style="{StaticResource FluentDividerStyle}" />
+                                                <Grid ColumnSpacing="4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox x:Name="RawSetBox" Grid.Column="0" Header="Set" Text="02" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                    <TextBox x:Name="RawCmdBox" Grid.Column="1" Header="Cmd" Text="30" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                    <TextBox x:Name="RawRecvTypeBox" Grid.Column="2" Header="RType" Text="01" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                    <TextBox x:Name="RawRecvIdBox" Grid.Column="3" Header="RId" Text="00" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                    <TextBox x:Name="RawCmdTypeBox" Grid.Column="4" Header="CType" Text="2" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                </Grid>
+                                                <TextBox x:Name="RawPayloadBox" Header="Payload (Hex，可留空或含空格)" PlaceholderText="例如 0000003F 0000003F" FontFamily="Cascadia Mono, Consolas" FontSize="11" />
+                                                <Button x:Name="BtnWifiSendRaw" Content="发送原始 DUML" HorizontalAlignment="Stretch" Click="OnWifiSendRawClick" />
+                                            </StackPanel>
+                                        </Expander.Content>
+                                    </Expander>
+                                </StackPanel>
+                            </Border>
+
                             <!-- General Settings Card -->
                             <Border Style="{StaticResource FluentCardStyle}">
                                 <StackPanel Spacing="10">
-                                    <TextBlock x:Name="SecGeneral" Text="常规设置" Style="{StaticResource FluentSectionHeaderStyle}" />
+                                    <Grid>
+                                        <TextBlock x:Name="SecGeneral" Text="常规设置" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <Border HorizontalAlignment="Right" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </Border>
+                                    </Grid>
 
                                     <Grid ColumnSpacing="8">
                                         <Grid.ColumnDefinitions>
@@ -828,7 +1363,7 @@
                                     <Image Grid.Column="0" Source="ms-appx:///Assets/app_icon.png" Width="36" Height="36" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                         <TextBlock Text="DJI Pocket For Desktop" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                                        <TextBlock x:Name="SettingsAboutSub" Text="版本 1.3.0 · 作者 Kura" Style="{StaticResource FluentSubtleCaptionStyle}" />
+                                        <TextBlock x:Name="SettingsAboutSub" Text="版本 1.4.1 · 作者 Kura" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                     </StackPanel>
                                     <Button x:Name="BtnAbout" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Content="关于" Padding="14,5" Click="OnAboutClick" />
                                 </Grid>

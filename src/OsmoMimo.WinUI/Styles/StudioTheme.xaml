@@ -29,6 +29,9 @@
             <SolidColorBrush x:Key="FluentAmberBg" Color="#24F5A623" />
             <SolidColorBrush x:Key="FluentAmberBorder" Color="#66F5A623" />
             <SolidColorBrush x:Key="FluentAmberFg" Color="#FFCA62" />
+            <SolidColorBrush x:Key="FluentWifiBg" Color="#2000BEDC" />
+            <SolidColorBrush x:Key="FluentWifiBorder" Color="#5F00BEDC" />
+            <SolidColorBrush x:Key="FluentWifiFg" Color="#5CE1F5" />
             <SolidColorBrush x:Key="FluentDangerBg" Color="#24FF4D4F" />
             <SolidColorBrush x:Key="FluentDangerBorder" Color="#66FF4D4F" />
             <SolidColorBrush x:Key="FluentDangerFg" Color="#FF8F8F" />

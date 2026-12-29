@@ -19,7 +19,11 @@ public sealed partial class MainWindow
 {
     private void OnRenderTick()
     {
-        if (!_capture.TryAcquireLatestFrame(ref _lastFrameSeq, out var raw) || raw == null)
+        Mat? raw;
+        bool gotFrame = (_useWifiVideo && _wifi.IsConnected)
+            ? _wifi.TryAcquireLatestFrame(ref _lastWifiFrameSeq, out raw)
+            : _capture.TryAcquireLatestFrame(ref _lastFrameSeq, out raw);
+        if (!gotFrame || raw == null)
         {
             if (_recorder.IsRecording) UpdateRecBadge();
             return;
@@ -84,8 +88,23 @@ public sealed partial class MainWindow
             }
             else if (!_settings.Tracking.Enabled)
             {
-                _lastTrackBox = null;
-                _lastTrackState = "idle";
+                if (_wifi.IsConnected && _lastWifiTelemetry.HasActiveTrackBox)
+                {
+                    int pw = previewSrc.Cols, ph = previewSrc.Rows;
+                    int bw = Math.Max(8, (int)Math.Round(_lastWifiTelemetry.TrackW * pw));
+                    int bh = Math.Max(8, (int)Math.Round(_lastWifiTelemetry.TrackH * ph));
+                    int bx = Math.Clamp((int)Math.Round(_lastWifiTelemetry.TrackCx * pw - bw * 0.5), 0, Math.Max(0, pw - bw));
+                    int by = Math.Clamp((int)Math.Round(_lastWifiTelemetry.TrackCy * ph - bh * 0.5), 0, Math.Max(0, ph - bh));
+                    _lastTrackBox = new TrackRect(bx, by, bw, bh);
+                    _lastTrackState = "tracking";
+                    _lastTrackLabel = _lastWifiTelemetry.TrackType == 0x01 ? "人脸跟随" : "智能跟随";
+                    _lastTrackTarget = null;
+                }
+                else
+                {
+                    _lastTrackBox = null;
+                    _lastTrackState = "idle";
+                }
             }
 
             // Monitor overlays (zebra / false color / peaking)
@@ -111,7 +130,9 @@ public sealed partial class MainWindow
                 }
             }
 
-            string hud = $"{fullW}×{fullH}  {_frameStats.Codec}  {_frameStats.Fps:0.0}fps  P:{_axesState.Pan}° T:{_axesState.Tilt}° R:{_axesState.Roll}° Z:{_axesState.Zoom / 100.0:F2}×";
+            string hud = (_useWifiVideo && _wifi.IsConnected && _lastWifiTelemetry.HasGimbal)
+                ? $"{fullW}×{fullH}  WiFi-{OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ShootingModeName(_lastWifiTelemetry.ShootingModeCode)}  {_frameStats.Fps:0.0}fps  P:{_lastWifiTelemetry.PitchDeg:F1}° R:{_lastWifiTelemetry.RollDeg:F1}° Y:{_lastWifiTelemetry.YawContinuousDeg:F1}°  BAT:{_lastWifiTelemetry.BatteryPercent?.ToString() ?? "--"}%"
+                : $"{fullW}×{fullH}  {_frameStats.Codec}  {_frameStats.Fps:0.0}fps  P:{_axesState.Pan}° T:{_axesState.Tilt}° R:{_axesState.Roll}° Z:{_axesState.Zoom / 100.0:F2}×";
             CanvasView.UpdateHud(hud);
         }
         finally
@@ -172,6 +193,17 @@ public sealed partial class MainWindow
     private void ToggleRecord()
     {
         if (_recorder.IsRecording) { _recorder.Stop(); return; }
+        if (_wifi.IsConnected)
+        {
+            ToggleWifiRecord();
+            return;
+        }
+        ToggleLocalRecord();
+    }
+
+    private void ToggleLocalRecord()
+    {
+        if (_recorder.IsRecording) { _recorder.Stop(); return; }
         if (_lastRawFrame == null) { SetStatus(Loc.T("st_no_frame_rec"), true); return; }
         var sz = _color.ApplyTransform(_lastRawFrame, _settings.Color);
         int w = sz.Cols, h = sz.Rows;
@@ -199,6 +231,10 @@ public sealed partial class MainWindow
             _countdownTimer.Start();
             PlayBeep(880, 70);
         }
+        else if (_wifi.IsConnected)
+        {
+            TriggerWifiPhoto();
+        }
         else SaveSnapshotNow();
     }
 
@@ -215,7 +251,8 @@ public sealed partial class MainWindow
             _countdownTimer.Stop();
             CanvasView.SetCountdown(0);
             PlayBeep(1320, 120);
-            SaveSnapshotNow();
+            if (_wifi.IsConnected) TriggerWifiPhoto();
+            else SaveSnapshotNow();
         }
     }
 
@@ -268,6 +305,14 @@ public sealed partial class MainWindow
         double dx = _canvasDragVec.X * (_settings.InvertDragX ? -1.0 : 1.0);
         double dy = _canvasDragVec.Y * (_settings.InvertDragY ? -1.0 : 1.0);
 
+        if (_wifi.IsConnected)
+        {
+            double nx = Math.Clamp(_joystickVec.X + dx + kx, -1.0, 1.0);
+            double ny = Math.Clamp(_joystickVec.Y + dy + ky, -1.0, 1.0);
+            _wifi.SetJoystickNormalized(nx, ny);
+            return;
+        }
+
         double vx = Math.Clamp(_joystickVec.X + dx + kx, -1.0, 1.0) * sp;
         double vy = Math.Clamp(_joystickVec.Y + dy + ky, -1.0, 1.0) * sp * 0.85;
         double vr = kr * sp * 0.6;
@@ -277,13 +322,13 @@ public sealed partial class MainWindow
 
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox) return;
+        if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or PasswordBox) return;
         var k = e.Key;
         switch (k)
         {
             case VirtualKey.Escape:
                 if (_countdownRemaining > 0) TriggerSnapshotOrCancel();
-                else if (CanvasView.BoxSelectMode) { CanvasView.BoxSelectMode = false; BtnBoxSelect.IsChecked = false; PillBoxTrack.IsChecked = false; }
+                else if (CanvasView.BoxSelectMode) { CanvasView.BoxSelectMode = false; BtnBoxSelect.IsChecked = false; BtnWifiBoxSelect.IsChecked = false; PillBoxTrack.IsChecked = false; }
                 else if (_settings.Tracking.Enabled) StopTracking();
                 e.Handled = true;
                 return;
@@ -315,7 +360,10 @@ public sealed partial class MainWindow
         TabImage.Visibility = ReferenceEquals(sender.SelectedItem, SelImage) ? Visibility.Visible : Visibility.Collapsed;
         TabTracking.Visibility = ReferenceEquals(sender.SelectedItem, SelTracking) ? Visibility.Visible : Visibility.Collapsed;
         TabOutput.Visibility = ReferenceEquals(sender.SelectedItem, SelOutput) ? Visibility.Visible : Visibility.Collapsed;
+        TabWifi.Visibility = ReferenceEquals(sender.SelectedItem, SelWifi) ? Visibility.Visible : Visibility.Collapsed;
         TabSettings.Visibility = ReferenceEquals(sender.SelectedItem, SelSettings) ? Visibility.Visible : Visibility.Collapsed;
+        if (ReferenceEquals(sender.SelectedItem, SelWifi))
+            _ = RefreshWirelessStatusAsync();
     }
 
     private void OnJoystickExpanderChanged(object sender, object e)
@@ -329,7 +377,7 @@ public sealed partial class MainWindow
     {
         bool show = BtnTogglePanel.IsChecked == true;
         InspectorPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        InspectorCol.Width = show ? new GridLength(424) : new GridLength(0);
+        InspectorCol.Width = show ? new GridLength(448) : new GridLength(0);
     }
 
     private void OnPipToggle(object sender, RoutedEventArgs e)
@@ -339,7 +387,7 @@ public sealed partial class MainWindow
             if (_pip == null)
             {
                 _pip = new PipMonitorWindow();
-                _pip.RecenterRequested += () => DispatcherQueue.TryEnqueue(() => _hw.Recenter());
+                _pip.RecenterRequested += () => DispatcherQueue.TryEnqueue(() => OnRecenterClick(this, new RoutedEventArgs()));
                 _pip.ZoomStepRequested += d => DispatcherQueue.TryEnqueue(() => StepZoom(d));
                 _pip.ClosedPip += () => DispatcherQueue.TryEnqueue(() => { _pip = null; BtnPip.IsChecked = false; });
             }
@@ -390,14 +438,29 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnReconnectClick(object sender, RoutedEventArgs e) => Bootstrap();
-    private void OnRecenterClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.Recenter(); }
-    private void OnSelfieFlipClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.SelfieFlip(); }
+    private void OnReconnectClick(object sender, RoutedEventArgs e)
+    {
+        if (_wifi.IsConnected) return;
+        Bootstrap();
+    }
+    private void OnRecenterClick(object sender, RoutedEventArgs e)
+    {
+        if (_coopMode) return;
+        if (_wifi.IsConnected) { _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.GimbalRecenter()); return; }
+        _hw.Recenter();
+    }
+    private void OnSelfieFlipClick(object sender, RoutedEventArgs e)
+    {
+        if (_coopMode) return;
+        if (_wifi.IsConnected) { _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.GimbalSelfieFlip()); return; }
+        _hw.SelfieFlip();
+    }
     private void OnRollZeroClick(object sender, RoutedEventArgs e) { if (!_coopMode) _hw.MoveTo(roll: 0, speed: 120); }
     private void OnZoomResetClick(object sender, RoutedEventArgs e) => _hw.MoveTo(zoom: 100, speed: 140);
     private void OnSyncPoseClick(object sender, RoutedEventArgs e) => OnPoseUpdated(_hw.GetPose());
     private void StepZoom(double delta)
     {
+        if (!_connected || _wifi.IsConnected) return;
         int target = Math.Clamp(SlZoom.Value + (int)Math.Round(delta), SlZoom.Minimum, SlZoom.Maximum);
         SlZoom.SetValueSilent(target);
         _axesState = _axesState with { Zoom = target };
@@ -467,6 +530,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(btn, i % 2);
             PresetGrid.Children.Add(btn);
         }
+        ApplyPresetButtonsEnabled();
     }
 
     private async void OnSavePresetClick(object sender, RoutedEventArgs e)
@@ -608,19 +672,42 @@ public sealed partial class MainWindow
     private void OnBoxSelectToggle(object sender, RoutedEventArgs e)
     {
         if (_coopMode) SetCoopMode(false);
-        bool en = (ReferenceEquals(sender, PillBoxTrack) ? PillBoxTrack.IsChecked : BtnBoxSelect.IsChecked) == true;
+        bool en = (ReferenceEquals(sender, PillBoxTrack) ? PillBoxTrack.IsChecked
+            : ReferenceEquals(sender, BtnWifiBoxSelect) ? BtnWifiBoxSelect.IsChecked
+            : BtnBoxSelect.IsChecked) == true;
+        if (ReferenceEquals(sender, BtnWifiBoxSelect) && en && _wifi.IsConnected)
+            ChkWifiBoxActiveTrack.IsChecked = true;
         CanvasView.BoxSelectMode = en;
         PillBoxTrack.IsChecked = en;
         BtnBoxSelect.IsChecked = en;
+        BtnWifiBoxSelect.IsChecked = en;
     }
 
     private void OnRoiSelected(NormRect rect)
     {
+        if (ChkWifiBoxActiveTrack?.IsChecked == true && _wifi.IsConnected)
+        {
+            CanvasView.BoxSelectMode = false;
+            PillBoxTrack.IsChecked = false;
+            BtnBoxSelect.IsChecked = false;
+            BtnWifiBoxSelect.IsChecked = false;
+            double cx = rect.X + rect.Width * 0.5;
+            double cy = rect.Y + rect.Height * 0.5;
+            byte tid = _wifiTrackId++;
+            if (_wifiTrackId == 0) _wifiTrackId = 1;
+            byte targetType = GetSelectedWifiTrackTargetType();
+            _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackStart(cx, cy, rect.Width, rect.Height, tid, targetType));
+            Task.Delay(250).ContinueWith(_ => _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackPoll()));
+            string tName = targetType == 0x01 ? "人脸" : "智能";
+            SetStatus($"已启动机内{tName}跟随 ({cx:F2},{cy:F2},{rect.Width:F2}×{rect.Height:F2})", true);
+            return;
+        }
         if (_lastRawFrame == null) return;
         if (_coopMode) SetCoopMode(false);
         CanvasView.BoxSelectMode = false;
         PillBoxTrack.IsChecked = false;
         BtnBoxSelect.IsChecked = false;
+        BtnWifiBoxSelect.IsChecked = false;
         using var pv = _color.Process(_lastRawFrame, _settings.Color, applyTransform: true);
         if (_tracker.InitObjectRoi(pv, rect, _settings.Tracking.Algorithm))
         {
@@ -651,11 +738,14 @@ public sealed partial class MainWindow
 
     private void StopTracking()
     {
+        if (_wifi.IsConnected && ChkWifiBoxActiveTrack?.IsChecked == true)
+            _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackStop());
         _settings.Tracking.Enabled = false;
         _tracker.Reset();
         _hw.SetVelocity(pan: 0, tilt: 0, zoom: 0);
         BtnTrackFace.IsChecked = false;
         BtnBoxSelect.IsChecked = false;
+        BtnWifiBoxSelect.IsChecked = false;
         PillBoxTrack.IsChecked = false;
         CanvasView.BoxSelectMode = false;
         TrackStatusLbl.Text = Loc.T("track_idle");
@@ -702,25 +792,18 @@ public sealed partial class MainWindow
         _settings.Save();
     }
 
-    private void OnCoopToggle(object sender, RoutedEventArgs e)
-    {
-        bool on = (ReferenceEquals(sender, PillCoopTrack) ? PillCoopTrack.IsChecked : BtnCoopToggle.IsChecked) == true;
-        SetCoopMode(on);
-    }
+    private void OnCoopToggle(object sender, RoutedEventArgs e) => SetCoopMode(BtnCoopToggle.IsChecked == true);
 
     private void SetCoopMode(bool enabled)
     {
+        if (enabled && _wifi.IsConnected) return;
         if (enabled) StopTracking();
         _coopMode = enabled;
-        PillCoopTrack.IsChecked = enabled;
         BtnCoopToggle.IsChecked = enabled;
         BtnCoopToggle.Content = enabled ? Loc.T("btn_coop_off") : Loc.T("btn_coop_on");
         CoopBanner.IsOpen = enabled;
-        SlPan.IsEnabled = !enabled;
-        SlTilt.IsEnabled = !enabled;
-        SlRoll.IsEnabled = !enabled;
-        JoystickPad.IsEnabled = !enabled;
         var pose = _hw.SetPollMode(enabled);
+        UpdateProtocolControlStates();
         OnPoseUpdated(pose);
         SetStatus(enabled ? Loc.T("st_coop_on") : Loc.T("st_coop_off"), true);
     }
@@ -794,7 +877,7 @@ public sealed partial class MainWindow
     private void SyncTimerButton(int sec)
     {
         PillTimer.IsChecked = sec > 0;
-        PillTimer.Content = sec > 0 ? Loc.F("dock_timer_on", sec) : Loc.T("dock_timer_off");
+        PillTimerText.Text = sec > 0 ? Loc.F("dock_timer_on", sec) : Loc.T("dock_timer_off");
     }
 
     private void OnIgnoreComboWheel(object sender, PointerRoutedEventArgs e) => e.Handled = true;

@@ -211,6 +211,12 @@ public sealed class AppSettings
     [JsonPropertyName("virtual_cam_enabled")]
     public bool VirtualCamEnabled { get; set; } = false;
 
+    [JsonPropertyName("wifi_camera_ip")]
+    public string WifiCameraIp { get; set; } = "192.168.2.1";
+
+    [JsonPropertyName("wifi_enable_live_view")]
+    public bool WifiEnableLiveView { get; set; } = true;
+
     [JsonPropertyName("color")]
     public ColorSettings Color { get; set; } = new();
 
