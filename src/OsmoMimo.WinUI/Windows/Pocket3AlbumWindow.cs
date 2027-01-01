@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using OsmoMimo.Core.Hardware.Wifi;
+using OsmoMimo.Core.Localization;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Media.Core;
@@ -39,6 +40,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
     private bool _hasMore;
     private bool _busy;
     private Pocket3MediaItem? _selected;
+    private string? _downloadingItemPath;
+    private bool _isDownloading;
     private CancellationTokenSource? _downloadCts;
     private CancellationTokenSource? _previewCts;
     private readonly MediaPlayer _player = new();
@@ -84,7 +87,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _downloadDir = downloadDir;
         _http.Configure(wifi.CameraIp);
 
-        Title = "机内相册";
+        Title = Loc.T("alb_title");
         SystemBackdrop = new MicaBackdrop();
         var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "app_icon.ico");
         if (File.Exists(ico)) AppWindow.SetIcon(ico);
@@ -108,22 +111,22 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         // Top toolbar
         _statusText = new TextBlock
         {
-            Text = "准备进入回放模式…",
+            Text = Loc.T("alb_preparing"),
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.FromArgb(255, 190, 200, 215)),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        _btnFilterAll = new ToggleButton { Content = "全部", IsChecked = true, Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
-        _btnFilterVideo = new ToggleButton { Content = "视频", Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
-        _btnFilterPhoto = new ToggleButton { Content = "照片", Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        _btnFilterAll = new ToggleButton { Content = Loc.T("alb_all"), IsChecked = true, Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        _btnFilterVideo = new ToggleButton { Content = Loc.T("alb_video"), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
+        _btnFilterPhoto = new ToggleButton { Content = Loc.T("alb_photo"), Padding = new Thickness(10, 4, 10, 4), FontSize = 12 };
         _btnFilterAll.Click += (_, _) => SetFilter("all");
         _btnFilterVideo.Click += (_, _) => SetFilter("video");
         _btnFilterPhoto.Click += (_, _) => SetFilter("photo");
 
         _chkProxy = new CheckBox
         {
-            Content = "优先流畅代理 (.LRF)",
+            Content = Loc.T("alb_proxy"),
             IsChecked = true,
             FontSize = 11.5,
             MinWidth = 0,
@@ -133,15 +136,15 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         };
         _chkProxy.Click += async (_, _) => { if (_selected?.IsVideo == true) await PreviewItemAsync(_selected); };
 
-        _btnRefresh = new Button { Content = "刷新列表", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        _btnRefresh = new Button { Content = Loc.T("alb_refresh"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         _btnRefresh.Click += async (_, _) => await LoadFirstPageAsync();
 
-        var btnOpenDir = new Button { Content = "下载目录", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var btnOpenDir = new Button { Content = Loc.T("alb_dl_dir"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         btnOpenDir.Click += (_, _) => OpenDownloadDir();
 
         var btnClose = new Button
         {
-            Content = "返回监看",
+            Content = Loc.T("alb_back"),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
@@ -178,7 +181,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _btnLoadMore = new Button
         {
-            Content = "加载更多（更早文件）",
+            Content = Loc.T("alb_load_more"),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Margin = new Thickness(10, 4, 10, 10),
             Visibility = Visibility.Collapsed,
@@ -257,7 +260,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         };
         var btnZoomOut = new Button { Content = "−", Padding = new Thickness(8, 2, 8, 2), FontSize = 12, MinWidth = 28 };
         var btnZoomIn = new Button { Content = "+", Padding = new Thickness(8, 2, 8, 2), FontSize = 12, MinWidth = 28 };
-        var btnZoomReset = new Button { Content = "复位", Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
+        var btnZoomReset = new Button { Content = Loc.T("alb_zoom_reset"), Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
         btnZoomOut.Click += (_, _) => SetPhotoZoom(_photoZoom - 0.5, null);
         btnZoomIn.Click += (_, _) => SetPhotoZoom(_photoZoom + 0.5, null);
         btnZoomReset.Click += (_, _) => ResetPhotoZoom();
@@ -327,7 +330,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _previewHint = new TextBlock
         {
-            Text = "从左侧选择视频或照片进行预览与下载",
+            Text = Loc.T("alb_hint"),
             FontSize = 13,
             Foreground = new SolidColorBrush(Color.FromArgb(255, 140, 150, 170)),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -340,7 +343,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             if (_cts.IsCancellationRequested) return;
             _playerElement.Visibility = Visibility.Collapsed;
             _previewHint.Visibility = Visibility.Visible;
-            _previewHint.Text = $"视频播放失败：{args.ErrorMessage}\n（如为 4K HEVC 原片，可勾选「优先流畅代理 (.LRF)」或下载到本地播放）";
+            _previewHint.Text = Loc.F("alb_play_fail", args.ErrorMessage);
         });
 
         var viewport = new Border
@@ -353,7 +356,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             Child = new Grid { Children = { _previewHint, _photoHost, _playerElement, _photoZoomBar } },
         };
 
-        _selName = new TextBlock { Text = "未选择文件", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        _selName = new TextBlock { Text = Loc.T("alb_no_sel"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         _selMeta = new TextBlock { Text = "", FontSize = 11, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 170, 190)) };
 
         _dlProgress = new ProgressBar { Minimum = 0, Maximum = 100, Value = 0, Height = 5, Margin = new Thickness(0, 4, 0, 2), Visibility = Visibility.Collapsed };
@@ -361,7 +364,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _btnDownload = new Button
         {
-            Content = "下载到本地",
+            Content = Loc.T("alb_dl_local"),
             IsEnabled = false,
             Style = (Style)Application.Current.Resources["AccentButtonStyle"],
         };
@@ -369,7 +372,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _btnDelete = new Button
         {
-            Content = "删除",
+            Content = Loc.T("alb_delete"),
             IsEnabled = false,
             Background = new SolidColorBrush(Color.FromArgb(48, 224, 74, 74)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(145, 224, 74, 74)),
@@ -380,7 +383,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
 
         _btnCancelDl = new Button
         {
-            Content = "取消",
+            Content = Loc.T("btn_cancel"),
             Visibility = Visibility.Collapsed,
         };
         _btnCancelDl.Click += (_, _) => _downloadCts?.Cancel();
@@ -451,7 +454,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _busy = true;
         _btnRefresh.IsEnabled = false;
         _loadingRing.IsActive = true;
-        _statusText.Text = "正在进入 Pocket 回放模式并拉取 SD 卡媒体列表…";
+        _statusText.Text = Loc.T("alb_loading_list");
         try
         {
             _http.Configure(_wifi.CameraIp);
@@ -461,9 +464,9 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             _allItems.Clear();
             _seenPaths.Clear();
             _selected = null;
-            _selName.Text = "未选择文件";
+            _selName.Text = Loc.T("alb_no_sel");
             _selMeta.Text = "";
-            _btnDownload.Content = "下载到本地";
+            _btnDownload.Content = Loc.T("alb_dl_local");
             _btnDownload.IsEnabled = false;
             _btnDelete.IsEnabled = false;
             foreach (var it in page.Items)
@@ -475,8 +478,8 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             _btnLoadMore.Visibility = _hasMore && _nextCursor.HasValue ? Visibility.Visible : Visibility.Collapsed;
             _wifi.WriteExternalLog($"[ALBUM] 首屏读取: {page.DiagnosticSummary}");
             _statusText.Text = page.Items.Count > 0
-                ? $"已读取 {_allItems.Count} 个文件"
-                : "未读取到文件";
+                ? Loc.F("alb_loaded_count", _allItems.Count)
+                : Loc.T("alb_no_files");
             RebuildGrid();
         }
         finally
@@ -494,7 +497,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _btnLoadMore.IsEnabled = false;
         _loadingRing.IsActive = true;
         _wifi.WriteExternalLog($"[ALBUM] 加载更多 cursor=0x{_nextCursor.Value:X8}");
-        _statusText.Text = "正在加载更早的文件…";
+        _statusText.Text = Loc.T("alb_loading_more");
         try
         {
             var page = await _wifi.FetchAlbumPageAsync(_nextCursor.Value);
@@ -508,7 +511,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
             _nextCursor = page.NextSdCursor;
             _btnLoadMore.Visibility = _hasMore && _nextCursor.HasValue ? Visibility.Visible : Visibility.Collapsed;
             _wifi.WriteExternalLog($"[ALBUM] 翻页读取: {page.DiagnosticSummary}");
-            _statusText.Text = $"已加载 {_allItems.Count} 个文件（本次新增 {added}）";
+            _statusText.Text = Loc.F("alb_loaded_more", _allItems.Count, added);
             RebuildGrid();
         }
         finally
@@ -647,15 +650,19 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _selected = item;
         _selName.Text = item.FileName;
         _selMeta.Text = item.MetaLabel;
-        _btnDownload.Content = item.IsVideo ? "下载视频" : "下载照片";
-        _btnDownload.IsEnabled = true;
+        _btnDownload.Content = item.IsVideo ? Loc.T("alb_dl_video") : Loc.T("alb_dl_photo");
+        _btnDownload.IsEnabled = !_isDownloading;
+        ToolTipService.SetToolTip(_btnDownload, _isDownloading ? Loc.T("alb_dl_busy") : null);
         _btnDelete.IsEnabled = item.Handle > 0;
         ToolTipService.SetToolTip(_btnDelete, item.Handle > 0
-            ? "从 Pocket SD 卡删除此文件（需二次确认）"
-            : "无法删除：未读取到有效文件句柄");
+            ? Loc.T("alb_del_tip")
+            : Loc.T("alb_del_tip_no_handle"));
         _chkProxy.IsEnabled = item.IsVideo;
-        _dlStatus.Text = "";
-        _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 92, 225, 245));
+        if (!_isDownloading)
+        {
+            _dlStatus.Text = "";
+            _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 92, 225, 245));
+        }
         await PreviewItemAsync(item);
     }
 
@@ -672,7 +679,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _photoZoomBar.Visibility = Visibility.Collapsed;
         ResetPhotoZoom();
         _previewHint.Visibility = Visibility.Visible;
-        _previewHint.Text = item.IsVideo ? "正在连接相机 HTTP 流…" : "正在加载照片预览…";
+        _previewHint.Text = item.IsVideo ? Loc.T("alb_preview_video_loading") : Loc.T("alb_preview_photo_loading");
 
         try
         {
@@ -681,7 +688,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
                 string url = await _http.ResolvePlaybackUrlAsync(item, preferProxy: _chkProxy.IsChecked == true, ct);
                 if (ct.IsCancellationRequested) return;
                 bool isProxy = url.EndsWith(".LRF", StringComparison.OrdinalIgnoreCase);
-                _selMeta.Text = $"{item.MetaLabel} · {(isProxy ? "流畅代理 .LRF" : "原片直串")}";
+                _selMeta.Text = $"{item.MetaLabel} · {(isProxy ? Loc.T("alb_proxy_tag") : Loc.T("alb_orig_tag"))}";
                 _player.Source = MediaSource.CreateFromUri(new Uri(url));
                 _previewHint.Visibility = Visibility.Collapsed;
                 _playerElement.Visibility = Visibility.Visible;
@@ -693,7 +700,7 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
                             ?? await _http.FetchThumbnailAsync(item, ct);
                 if (bytes == null || ct.IsCancellationRequested)
                 {
-                    _previewHint.Text = "照片加载失败（请检查 Pocket Wi-Fi 连接）";
+                    _previewHint.Text = Loc.T("alb_preview_photo_fail");
                     return;
                 }
                 var bmp = new BitmapImage();
@@ -712,50 +719,66 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         catch (Exception ex)
         {
             if (!ct.IsCancellationRequested)
-                _previewHint.Text = $"预览失败：{ex.Message}";
+                _previewHint.Text = Loc.F("alb_preview_fail", ex.Message);
         }
+    }
+
+    private static string SanitizeFileName(string name)
+    {
+        var file = Path.GetFileName(name ?? "").Trim();
+        var invalid = Path.GetInvalidFileNameChars();
+        var clean = new string(file.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        return string.IsNullOrWhiteSpace(clean) ? $"pocket_media_{DateTime.Now:yyyyMMdd_HHmmss}" : clean;
     }
 
     private async Task DownloadSelectedAsync()
     {
-        if (_selected == null) return;
+        if (_selected == null || _isDownloading) return;
         var item = _selected;
-        string target = Path.Combine(_downloadDir, item.FileName);
+        string safeName = SanitizeFileName(item.FileName);
+        string target = Path.Combine(_downloadDir, safeName);
         _downloadCts?.Cancel();
         _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
 
+        _isDownloading = true;
+        _downloadingItemPath = item.Path;
         _btnDownload.IsEnabled = false;
+        ToolTipService.SetToolTip(_btnDownload, Loc.T("alb_dl_busy"));
         _btnCancelDl.Visibility = Visibility.Visible;
         _dlProgress.Visibility = Visibility.Visible;
         _dlProgress.Value = 0;
-        _dlStatus.Text = $"正在下载至 {target} …";
+        _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 92, 225, 245));
+        _dlStatus.Text = Loc.F("alb_downloading", target);
 
         var prog = new Progress<(long Done, long Total)>(p =>
         {
             double pct = p.Total > 0 ? p.Done * 100.0 / p.Total : 0;
             _dlProgress.Value = Math.Clamp(pct, 0, 100);
             _dlStatus.Text = p.Total > 0
-                ? $"下载中 {p.Done / (1024.0 * 1024):F1} / {p.Total / (1024.0 * 1024):F1} MB ({pct:F0}%)"
-                : $"下载中 {p.Done / (1024.0 * 1024):F1} MB";
+                ? Loc.F("alb_dl_progress_total", p.Done / (1024.0 * 1024), p.Total / (1024.0 * 1024), pct)
+                : Loc.F("alb_dl_progress", p.Done / (1024.0 * 1024));
         });
 
         try
         {
             await _http.DownloadToFileAsync(item, target, prog, _downloadCts.Token);
             _dlProgress.Value = 100;
-            _dlStatus.Text = $"已下载：{target}";
+            _dlStatus.Text = Loc.F("alb_dl_done", target);
         }
         catch (OperationCanceledException)
         {
-            _dlStatus.Text = "已取消（下次可断点续传）";
+            _dlStatus.Text = Loc.T("alb_dl_cancelled");
         }
         catch (Exception ex)
         {
-            _dlStatus.Text = $"下载失败：{ex.Message}（可重试断点续传）";
+            _dlStatus.Text = Loc.F("alb_dl_failed", ex.Message);
         }
         finally
         {
+            _isDownloading = false;
+            _downloadingItemPath = null;
             _btnDownload.IsEnabled = _selected != null;
+            ToolTipService.SetToolTip(_btnDownload, null);
             _btnCancelDl.Visibility = Visibility.Collapsed;
         }
     }
@@ -767,16 +790,16 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         if (item.Handle == 0)
         {
             _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 198, 108));
-            _dlStatus.Text = "无法删除：未获取到有效文件句柄";
+            _dlStatus.Text = Loc.T("alb_del_no_handle");
             return;
         }
 
-        string kind = item.IsVideo ? "视频" : "照片";
+        string kind = item.IsVideo ? Loc.T("alb_video") : Loc.T("alb_photo");
         var dlg = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = ElementTheme.Dark,
-            Title = $"确认删除机内{kind}？",
+            Title = Loc.F("alb_del_confirm_title", kind),
             Content = new StackPanel
             {
                 Spacing = 8,
@@ -784,16 +807,22 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
                 {
                     new TextBlock { Text = item.FileName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap },
                     new TextBlock { Text = item.MetaLabel, FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 175, 185, 200)) },
-                    new TextBlock { Text = "此操作将从 Pocket SD 卡永久删除该文件且无法恢复。", FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148)), TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = Loc.T("alb_del_warn"), FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148)), TextWrapping = TextWrapping.Wrap },
                 },
             },
-            PrimaryButtonText = "取消",
-            SecondaryButtonText = "确认删除",
+            PrimaryButtonText = Loc.T("btn_cancel"),
+            SecondaryButtonText = Loc.T("alb_del_btn"),
             DefaultButton = ContentDialogButton.Primary,
         };
 
-        var result = await dlg.ShowAsync();
+        var result = await DialogHelper.ShowSafeAsync(dlg);
         if (result != ContentDialogResult.Secondary || _cts.IsCancellationRequested) return;
+
+        // Cancel active download for this file before deleting it from SD card
+        if (_isDownloading && string.Equals(_downloadingItemPath, item.Path, StringComparison.OrdinalIgnoreCase))
+        {
+            _downloadCts?.Cancel();
+        }
 
         // Stop active preview before issuing delete
         _previewCts?.Cancel();
@@ -803,12 +832,12 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
         _photoHost.Visibility = Visibility.Collapsed;
         _photoZoomBar.Visibility = Visibility.Collapsed;
         _previewHint.Visibility = Visibility.Visible;
-        _previewHint.Text = $"正在从 SD 卡删除 {item.FileName}…";
+        _previewHint.Text = Loc.F("alb_deleting", item.FileName);
 
         _btnDelete.IsEnabled = false;
         _btnDownload.IsEnabled = false;
         _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 198, 108));
-        _dlStatus.Text = $"正在发送删除请求（句柄 0x{item.Handle:X8}），等待相机应答…";
+        _dlStatus.Text = Loc.F("alb_del_sending", item.Handle);
 
         var (ok, needsVerify, msg) = await _wifi.DeleteMediaAsync(item);
         if (_cts.IsCancellationRequested) return;
@@ -819,15 +848,15 @@ public sealed class Pocket3AlbumWindow : Microsoft.UI.Xaml.Window
                 ? Color.FromArgb(255, 92, 225, 245)
                 : Color.FromArgb(255, 255, 198, 108));
             _dlStatus.Text = msg;
-            _previewHint.Text = "从左侧选择视频或照片进行预览与下载";
+            _previewHint.Text = Loc.T("alb_hint");
             await LoadFirstPageAsync();
         }
         else
         {
             _dlStatus.Foreground = new SolidColorBrush(Color.FromArgb(255, 255, 148, 148));
             _dlStatus.Text = msg;
-            _previewHint.Text = "删除未完成";
-            _btnDownload.IsEnabled = _selected != null;
+            _previewHint.Text = Loc.T("alb_del_unfinished");
+            _btnDownload.IsEnabled = _selected != null && !_isDownloading;
             _btnDelete.IsEnabled = _selected?.Handle > 0;
         }
     }

@@ -45,6 +45,7 @@ public sealed class MediaCaptureService : IDisposable
     private bool _firstFrameEmitted;
     private bool _gotFrameThisTry;
     private int _runGen;
+    private int _frameBusy;
     private TaskCompletionSource<string>? _streamEndedTcs;
 
     public bool IsRunning => _active;
@@ -245,13 +246,15 @@ public sealed class MediaCaptureService : IDisposable
     private void OnFrameArrived(MediaFrameReader sender, MediaFrameArrivedEventArgs args)
     {
         if (_runGen != Volatile.Read(ref _generation)) return;
-        long t0 = Stopwatch.GetTimestamp();
-        using var frame = sender.TryAcquireLatestFrame();
-        var sb = frame?.VideoMediaFrame?.SoftwareBitmap;
-        if (sb == null) return;
-
+        // Prevent overlapping MTA callbacks from concurrently writing the shared _copyBuf
+        if (Interlocked.CompareExchange(ref _frameBusy, 1, 0) != 0) return;
         try
         {
+            long t0 = Stopwatch.GetTimestamp();
+            using var frame = sender.TryAcquireLatestFrame();
+            var sb = frame?.VideoMediaFrame?.SoftwareBitmap;
+            if (sb == null) return;
+
             int w = sb.PixelWidth, h = sb.PixelHeight;
             Mat bgr;
             if (sb.BitmapPixelFormat == BitmapPixelFormat.Nv12)
@@ -328,6 +331,10 @@ public sealed class MediaCaptureService : IDisposable
             }
         }
         catch { }
+        finally
+        {
+            Volatile.Write(ref _frameBusy, 0);
+        }
     }
 
     public void Dispose()

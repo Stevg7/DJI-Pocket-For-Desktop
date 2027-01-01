@@ -41,6 +41,7 @@ public sealed class Pocket3BleService : IDisposable
     private GattCharacteristic? _fff5;
     private Timer? _keepaliveTimer;
     private CancellationTokenSource? _cts;
+    private TaskCompletionSource<bool>? _credsTcs;
 
     private readonly object _stateLock = new();
     private bool _connectingDevice;
@@ -148,7 +149,9 @@ public sealed class Pocket3BleService : IDisposable
         _connectingDevice = false;
         _lastPairStatus = -99;
         _cts = new CancellationTokenSource();
+        _credsTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var ct = _cts.Token;
+        var credsTcs = _credsTcs;
 
         EmitStatus("正在通过蓝牙扫描 Osmo Pocket…");
         EmitLog("BLE: 开始扫描 Pocket (无需 manufacturerData)");
@@ -162,12 +165,24 @@ public sealed class Pocket3BleService : IDisposable
             _watcher.Received += OnAdvertisementReceived;
             _watcher.Start();
 
-            await Task.Delay(15000, ct);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(15000);
+            var completed = await Task.WhenAny(credsTcs.Task, Task.Delay(Timeout.Infinite, timeoutCts.Token));
+            if (completed == credsTcs.Task)
+            {
+                // Credentials arrived; return immediately so UI button unlocks.
+                return;
+            }
             if (!_connectingDevice && _device == null)
             {
                 EmitStatus("15 秒内未扫描到 Pocket 蓝牙（确认相机已开机且靠近电脑蓝牙）");
                 EmitLog("BLE: 扫描超时，未发现 Pocket");
                 Stop();
+            }
+            else if (!HasCredentials)
+            {
+                EmitStatus("蓝牙配对或获取热点凭据超时，请确认已在机身点击「允许」后重试");
+                EmitLog("BLE: 获取热点凭据超时");
             }
         }
         catch (OperationCanceledException) { }
@@ -431,7 +446,26 @@ public sealed class Pocket3BleService : IDisposable
     {
         if (!HasCredentials) return;
         EmitStatus($"热点已唤醒：{ _ssid }（密码 {_password.Length} 位，已就绪）");
+        _credsTcs?.TrySetResult(true);
         CredentialsReceived?.Invoke(_ssid, _password);
+    }
+
+    /// <summary>Stops the 1 Hz BLE keepalive timer and releases the GATT link while keeping cached credentials in memory.</summary>
+    public void StopKeepaliveAndLink()
+    {
+        try { _keepaliveTimer?.Dispose(); } catch { }
+        _keepaliveTimer = null;
+        try { if (_watcher != null) { _watcher.Received -= OnAdvertisementReceived; _watcher.Stop(); } } catch { }
+        _watcher = null;
+        try { if (_fff4 != null) _fff4.ValueChanged -= OnCharacteristicValueChanged; } catch { }
+        try { if (_fff5 != null) _fff5.ValueChanged -= OnCharacteristicValueChanged; } catch { }
+        _fff4 = null;
+        _fff5 = null;
+        try { _service?.Dispose(); } catch { }
+        _service = null;
+        try { _device?.Dispose(); } catch { }
+        _device = null;
+        EmitLog("BLE: Wi-Fi 已连接，已停止蓝牙保活并释放 GATT 连接");
     }
 
     /// <summary>Best-effort in-memory Windows Wi-Fi join via WinRT WiFiAdapter (no plaintext XML written to disk).</summary>
@@ -473,7 +507,7 @@ public sealed class Pocket3BleService : IDisposable
         if (payload.Length < 2) return false;
         int len = payload[1];
         if (2 + len > payload.Length) return false;
-        value = Encoding.ASCII.GetString(payload, 2, len);
+        value = Encoding.UTF8.GetString(payload, 2, len);
         return true;
     }
 

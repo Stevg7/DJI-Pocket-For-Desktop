@@ -84,7 +84,7 @@ public sealed class PipMonitorWindow : Microsoft.UI.Xaml.Window
 
         _placeholder = new TextBlock
         {
-            Text = "等待画面…",
+            Text = Loc.T("pip_waiting"),
             FontSize = 12,
             Foreground = new SolidColorBrush(Color.FromArgb(160, 175, 185, 205)),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -210,6 +210,7 @@ public sealed class PipMonitorWindow : Microsoft.UI.Xaml.Window
     public void RefreshLocalization()
     {
         Title = Loc.T("pip_title");
+        _placeholder.Text = Loc.T("pip_waiting");
         _btnCenter.Content = Loc.T("dock_recenter");
         _btnClose.Content = Loc.T("pip_back");
         ToolTipService.SetToolTip(_topCloseBtn, Loc.T("pip_back"));
@@ -253,6 +254,34 @@ public sealed class PipMonitorWindow : Microsoft.UI.Xaml.Window
                 for (int y = 0; y < h; y++)
                     stream.Write(new ReadOnlySpan<byte>(ptr + y * step, rowBytes));
             }
+        }
+        _wb.Invalidate();
+    }
+
+    public void UpdateFrameBgra(byte[] bgraBytes, int w, int h)
+    {
+        if (w <= 0 || h <= 0 || bgraBytes.Length < w * h * 4) return;
+        if (_placeholder.Visibility != Visibility.Collapsed)
+            _placeholder.Visibility = Visibility.Collapsed;
+
+        int orient = w >= h ? 1 : 2;
+        if (_lastOrient != orient)
+        {
+            _lastOrient = orient;
+            FitOrientation(w, h);
+        }
+
+        if (_wb == null || _wbW != w || _wbH != h)
+        {
+            _wb = new WriteableBitmap(w, h);
+            _wbW = w;
+            _wbH = h;
+            _image.Source = _wb;
+        }
+        using (var stream = _wb.PixelBuffer.AsStream())
+        {
+            stream.Seek(0, SeekOrigin.Begin);
+            stream.Write(bgraBytes, 0, w * h * 4);
         }
         _wb.Invalidate();
     }

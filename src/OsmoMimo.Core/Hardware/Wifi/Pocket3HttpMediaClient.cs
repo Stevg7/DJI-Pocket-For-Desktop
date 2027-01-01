@@ -10,8 +10,11 @@ namespace OsmoMimo.Core.Hardware.Wifi;
 /// </summary>
 public sealed class Pocket3HttpMediaClient : IDisposable
 {
+    private const int MaxThumbCacheEntries = 120;
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, byte[]> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<string> _thumbOrder = new();
+    private readonly object _thumbLock = new();
     private string _cameraIp = Pocket3WifiService.DefaultCameraIp;
     private int? _detectedStorage;
 
@@ -34,7 +37,11 @@ public sealed class Pocket3HttpMediaClient : IDisposable
         {
             _cameraIp = cameraIp;
             _detectedStorage = null;
-            _thumbCache.Clear();
+            lock (_thumbLock)
+            {
+                _thumbCache.Clear();
+                _thumbOrder.Clear();
+            }
         }
     }
 
@@ -89,7 +96,18 @@ public sealed class Pocket3HttpMediaClient : IDisposable
             if (!resp.IsSuccessStatusCode) return null;
             var bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
             if (bytes.Length < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8) return null; // verify JPEG SOI
-            _thumbCache[item.ThumbPath] = bytes;
+            lock (_thumbLock)
+            {
+                if (_thumbCache.TryAdd(item.ThumbPath, bytes))
+                {
+                    _thumbOrder.Enqueue(item.ThumbPath);
+                    while (_thumbOrder.Count > MaxThumbCacheEntries)
+                    {
+                        var oldest = _thumbOrder.Dequeue();
+                        _thumbCache.TryRemove(oldest, out _);
+                    }
+                }
+            }
             return bytes;
         }
         catch
@@ -125,6 +143,12 @@ public sealed class Pocket3HttpMediaClient : IDisposable
         {
             var info = new FileInfo(localPath);
             existing = info.Length;
+            if (total <= 0 && existing > 0)
+            {
+                // Manifest did not include size: probe HEAD before sending Range to avoid HTTP 416 on already-complete files.
+                long headLen = await GetContentLengthAsync(url, ct);
+                if (headLen > 0) total = headLen;
+            }
             if (total > 0 && existing == total)
             {
                 progress?.Report((total, total));
@@ -141,13 +165,39 @@ public sealed class Pocket3HttpMediaClient : IDisposable
         if (existing > 0) req.Headers.Range = new RangeHeaderValue(existing, null);
 
         using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (existing > 0 && resp.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            long headLen = await GetContentLengthAsync(url, ct);
+            if (headLen > 0 && existing >= headLen)
+            {
+                progress?.Report((existing, headLen));
+                return;
+            }
+            // Stale partial file whose range no longer matches; restart cleanly
+            File.Delete(localPath);
+            existing = 0;
+            using var retryResp = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            retryResp.EnsureSuccessStatusCode();
+            await CopyResponseToFileAsync(retryResp, localPath, 0, total, progress, ct);
+            return;
+        }
         if (existing > 0 && resp.StatusCode == HttpStatusCode.OK)
         {
             // Server ignored Range; restart cleanly
             existing = 0;
         }
         resp.EnsureSuccessStatusCode();
+        await CopyResponseToFileAsync(resp, localPath, existing, total, progress, ct);
+    }
 
+    private async Task CopyResponseToFileAsync(
+        HttpResponseMessage resp,
+        string localPath,
+        long existing,
+        long total,
+        IProgress<(long Done, long Total)>? progress,
+        CancellationToken ct)
+    {
         if (resp.Content.Headers.ContentRange?.Length is long crLen && crLen > 0)
             total = crLen;
         else if (resp.Content.Headers.ContentLength is long cl && cl > 0)
@@ -177,6 +227,23 @@ public sealed class Pocket3HttpMediaClient : IDisposable
             }
         }
         progress?.Report((done, Math.Max(done, total)));
+    }
+
+    private async Task<long> GetContentLengthAsync(string url, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(3));
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+            if (!resp.IsSuccessStatusCode) return 0;
+            return resp.Content.Headers.ContentLength ?? 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     private async Task<bool> ExistsAsync(string url, CancellationToken ct)

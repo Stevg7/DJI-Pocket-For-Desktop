@@ -4,6 +4,28 @@
 
 ---
 
+## [1.4.4] - 2027-01-01
+
+### 新增 (Added)
+- **FFmpeg 统一探测与缺失告警横幅**（`FfmpegLocator`、`MainWindow.xaml`、`MainWindow.Wifi.cs`、`MainWindow.Media.cs`）：自动探测程序目录、`PATH` 与 WinGet 目录下的 `ffmpeg.exe`；缺失时在侧栏弹出 `FfmpegMissingBanner` 警告提示。
+- **DUML 指令拒绝应答提示与状态回滚**（`Pocket3WifiService.CommandReplied`、`Pocket3WifiCommands.FormatDumlError`、`MainWindow.Wifi.cs`）：跟踪发出指令的非零应答，弹出可读错误原因并自动回滚乐观 UI 状态；检测到 USB + Wi-Fi 双连接时将 `WifiModeBanner` 升级为警告级别并重新弹出提醒。
+- **零依赖核心单元测试**（`tests/OsmoMimo.Core.Tests`）：覆盖 DUML 编解码与 CRC-16/传输头校验、Pocket 3 属性与快门字段解码、模式感知回退规格、`Pocket3MediaManifest` 分片重组、真实 SPS 解析、`CubeLut` 越界与插值、双边沿峰值对焦、`CameraProfiles` 与四语言表一致性。
+
+### 优化 (Changed)
+- **后台独立渲染管线**：将调色、录屏推流、追踪检测、示波器与 BGRA 转换迁至后台 `FramePipelineLoop` 线程，UI 线程仅执行缓冲区上屏（`UpdateFrameBgra`），并按需延迟启用麦克风监听。
+- **完整四语言本地化**：`Loc.Tables.cs` 补齐 Wi-Fi 向导、模式/Pro/跟随/云台卡片、相册弹窗及提示横幅等全部 484 个键（`zh-CN` / `zh-TW` / `en-US` / `ja-JP` 零缺漏），支持热切换。
+- **安装包脚本与文档同步**：`installer/build_msi.ps1` 自动读取 `OsmoMimo.WinUI.csproj` `<Version>`；`installer/Package.wxs` 将 `perMachine` 快捷方式 KeyPath 改为 `HKLM`；更新中英文 `README`。
+- **BLE、相册与日志优化**：凭据到达立即返回、Wi-Fi 连通后释放 BLE 保活；缩略图缓存上限 120 条并处理 HTTP 416 / `HEAD Content-Length`；`last_crash.log` 1MB 轮转、Wi-Fi 日志保留最新 30 份。
+
+### 修复 (Fixed)
+- **修复单弹窗冲突崩溃**：新增 `DialogHelper.ShowSafeAsync`，避免退出确认或连续弹窗触发 `COMException (0x80000019)`。
+- **修复本地录屏静音/尺寸丢帧与设置重置覆盖**：尺寸不匹配自动缩放，带音频启动失败自动无音频重试；设置改为 400ms 防抖保存且重置后退出不再覆盖；窗口失焦、退出弹窗及打开相册时清理运动输入。
+- **修复 Wi-Fi 协议与媒体解析缺陷**：增强连接取消锁、入站超时断链、退出相册发 4× `LV START` 恢复预览、UDP 对端过滤与 `pktSeq` 连续性校验；`TryParseSpsDimensions` 失败返回 `false`；`DumlCodec.FindReply` 与 `DumlTransportHeader.TryDecode` 严格校验 CRC-16、MSB、长度与 XOR。
+- **修复 `ColorPipeline` / `ScopesEngine` / `PocketHardwareService`**：`CubeLut` 校验 `LUT_3D_SIZE`（2..129）并实现并行三线性插值与资源释放；Sobel 改为 `CV_16S` 检测双边沿；补充 `PropVariantClear`、`Marshal.Release`、超时异常、24/32 位整型 PCM 与音频设备断开通知，清零全部 `CS8625` 警告。
+- **修复 `AppSettings` 配置路径与损坏备份**：收紧向上查找至 `OsmoMimo.sln`，JSON 损坏时自动备份 `.bak`。
+
+---
+
 ## [1.4.3] - 2026-12-29
 
 ### 新增 (Added)

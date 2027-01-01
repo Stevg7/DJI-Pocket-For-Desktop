@@ -8,6 +8,7 @@ namespace OsmoMimo.Core.Media;
 public sealed class LocalRecorderService : IDisposable
 {
     public event Action<bool, string>? StateChanged;
+    public event Action<string>? WarningOccurred;
     public event Action<string>? ErrorOccurred;
 
     private Process? _proc;
@@ -26,21 +27,12 @@ public sealed class LocalRecorderService : IDisposable
 
     public bool IsRecording => _recording;
     public string FilePath => _filePath;
+    public int Width => _width;
+    public int Height => _height;
     public int DroppedFrames => _dropped;
     public double ElapsedSeconds => _recording
         ? (Stopwatch.GetTimestamp() - _startTicks) / (double)Stopwatch.Frequency
         : 0.0;
-
-    private static string? FindFfmpeg()
-    {
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
-            if (File.Exists(candidate)) return candidate;
-        }
-        return null;
-    }
 
     public string? Start(
         string saveDir,
@@ -54,7 +46,7 @@ public sealed class LocalRecorderService : IDisposable
     {
         if (_recording) return _filePath;
 
-        var ffmpeg = FindFfmpeg();
+        var ffmpeg = FfmpegLocator.Find();
         if (ffmpeg == null)
         {
             ErrorOccurred?.Invoke("ffmpeg.exe not found; cannot record local video");
@@ -67,6 +59,35 @@ public sealed class LocalRecorderService : IDisposable
         string safePrefix = string.IsNullOrWhiteSpace(filePrefix) ? "Osmo" : filePrefix.Trim();
         string outPath = Path.Combine(saveDir, $"{safePrefix}_{ts}.{ext}");
 
+        var (ok, errTxt) = TryLaunchFfmpeg(ffmpeg, outPath, width, height, fps, ext, bitrateMbps, audioDevice);
+        if (!ok && !string.IsNullOrWhiteSpace(audioDevice))
+        {
+            // DirectShow audio device names can be truncated (31 chars) or differ from WASAPI friendly names.
+            // Fall back cleanly to video-only recording instead of failing the entire session.
+            WarningOccurred?.Invoke($"麦克风打开失败，已自动降级为无声录制：{(string.IsNullOrEmpty(errTxt) ? audioDevice : errTxt)}");
+            (ok, errTxt) = TryLaunchFfmpeg(ffmpeg, outPath, width, height, fps, ext, bitrateMbps, "");
+        }
+
+        if (!ok)
+        {
+            ErrorOccurred?.Invoke($"启动录制失败：{(string.IsNullOrEmpty(errTxt) ? "FFmpeg 立即退出" : errTxt)}");
+            return null;
+        }
+
+        StateChanged?.Invoke(true, _filePath);
+        return _filePath;
+    }
+
+    private (bool Ok, string Error) TryLaunchFfmpeg(
+        string ffmpeg,
+        string outPath,
+        int width,
+        int height,
+        int fps,
+        string ext,
+        int bitrateMbps,
+        string audioDevice)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = ffmpeg,
@@ -110,21 +131,19 @@ public sealed class LocalRecorderService : IDisposable
         args.Add(outPath);
 
         lock (_errLock) { _stderrLines.Clear(); }
+        Process? proc;
         try
         {
-            _proc = Process.Start(psi);
+            proc = Process.Start(psi);
         }
         catch (Exception ex)
         {
-            ErrorOccurred?.Invoke($"Failed to start recording: {ex.Message}");
-            return null;
+            return (false, ex.Message);
         }
-        if (_proc == null)
-        {
-            ErrorOccurred?.Invoke("启动 FFmpeg 进程失败");
-            return null;
-        }
+        if (proc == null)
+            return (false, "启动 FFmpeg 进程失败");
 
+        _proc = proc;
         _width = width;
         _height = height;
         _filePath = outPath;
@@ -134,52 +153,74 @@ public sealed class LocalRecorderService : IDisposable
         _startTicks = Stopwatch.GetTimestamp();
         _queue = new BlockingCollection<byte[]?>(24);
 
-        var procRef = _proc;
         var qRef = _queue;
-
-        _stderrThread = new Thread(() => DrainStderr(procRef)) { IsBackground = true, Name = "RecorderStderr" };
+        _stderrThread = new Thread(() => DrainStderr(proc)) { IsBackground = true, Name = "RecorderStderr" };
         _stderrThread.Start();
 
-        _writerThread = new Thread(() => WriterLoop(procRef, qRef)) { IsBackground = true, Name = "RecorderWriter" };
+        _writerThread = new Thread(() => WriterLoop(proc, qRef)) { IsBackground = true, Name = "RecorderWriter" };
         _writerThread.Start();
 
         Thread.Sleep(!string.IsNullOrWhiteSpace(audioDevice) ? 550 : 200);
-        if (procRef.HasExited)
+        if (proc.HasExited)
         {
-            _stderrThread.Join(1000);
+            _stopping = true;
             _recording = false;
+            try { _queue.CompleteAdding(); } catch { }
+            _writerThread.Join(1000);
+            _writerThread = null;
+            _stderrThread.Join(1000);
+            _stderrThread = null;
             _proc = null;
+            _queue.Dispose();
+            _queue = null;
             string errTxt;
             lock (_errLock) { errTxt = string.Join(" ", _stderrLines).Trim(); }
             if (errTxt.Length > 220) errTxt = errTxt[..220];
-            ErrorOccurred?.Invoke($"启动录制失败：{(string.IsNullOrEmpty(errTxt) ? "FFmpeg 立即退出" : errTxt)}");
-            return null;
+            try { proc.Dispose(); } catch { }
+            return (false, errTxt);
         }
-
-        StateChanged?.Invoke(true, _filePath);
-        return _filePath;
+        return (true, "");
     }
 
     public unsafe void PushFrame(Mat bgr)
     {
-        if (!_recording || _queue == null) return;
-        if (bgr.Cols != _width || bgr.Rows != _height || bgr.Type() != MatType.CV_8UC3) return;
-        int len = _width * _height * 3;
-        var buf = new byte[len];
-        if (bgr.IsContinuous())
+        if (!_recording || _queue == null || bgr.Empty()) return;
+        Mat src = bgr;
+        Mat? resized = null;
+        try
         {
-            System.Runtime.InteropServices.Marshal.Copy(bgr.Data, buf, 0, len);
+            if (bgr.Cols != _width || bgr.Rows != _height || bgr.Type() != MatType.CV_8UC3)
+            {
+                if (bgr.Type() != MatType.CV_8UC3 || _width <= 0 || _height <= 0) return;
+                resized = new Mat();
+                Cv2.Resize(bgr, resized, new Size(_width, _height), 0, 0, InterpolationFlags.Linear);
+                src = resized;
+            }
+            int len = _width * _height * 3;
+            var buf = new byte[len];
+            if (src.IsContinuous())
+            {
+                System.Runtime.InteropServices.Marshal.Copy(src.Data, buf, 0, len);
+            }
+            else
+            {
+                int rowBytes = _width * 3;
+                int step = (int)src.Step();
+                byte* basePtr = (byte*)src.DataPointer;
+                for (int y = 0; y < _height; y++)
+                    System.Runtime.InteropServices.Marshal.Copy((IntPtr)(basePtr + y * step), buf, y * rowBytes, rowBytes);
+            }
+            try
+            {
+                if (!_queue.TryAdd(buf))
+                    Interlocked.Increment(ref _dropped);
+            }
+            catch (InvalidOperationException) { }
         }
-        else
+        finally
         {
-            int rowBytes = _width * 3;
-            int step = (int)bgr.Step();
-            byte* basePtr = (byte*)bgr.DataPointer;
-            for (int y = 0; y < _height; y++)
-                System.Runtime.InteropServices.Marshal.Copy((IntPtr)(basePtr + y * step), buf, y * rowBytes, rowBytes);
+            resized?.Dispose();
         }
-        if (!_queue.TryAdd(buf))
-            Interlocked.Increment(ref _dropped);
     }
 
     public void Stop()

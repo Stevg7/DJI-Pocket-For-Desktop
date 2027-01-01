@@ -18,19 +18,26 @@
 ## 支持机型
 | 机型 | 连接方式 | 状态 |
 | --- | --- | --- |
-| **Osmo Pocket 3** | USB Webcam (`VID_2CA3&PID_0023`) | 实机已验证（固件 `01.07.05.01`） |
+| **Osmo Pocket 3** | USB Webcam (`VID_2CA3&PID_0023`) / Wi-Fi (BLE + DUML) | 实机已验证（固件 `01.07.05.01`） |
 | **Osmo Pocket 4** | USB Webcam (`VID_2CA3` + 名称规则) | 规则已适配（待实机校验 PID） |
 | **Osmo Pocket 4 Pro** | USB Webcam (`VID_2CA3` + 名称规则) | 规则已适配（待实机校验 PID） |
 | **Osmo Pocket 2** | 全能手柄 HDMI 输出 → HDMI-USB 采集卡 | 采集卡模式已适配 |
 | **通用 UVC / HDMI 采集卡** | 任意 DirectShow UVC 设备 | 已支持 |
 
+## 运行要求
+- Windows 10 (19041+) / Windows 11 (`x64`)
+- 安装包（MSI）已内置 .NET 8 与 Windows App Runtime 1.8，无需预装运行库
+- **可选组件**：本地 MP4/MKV 录制与 Wi-Fi H.264 实时图传需要 `ffmpeg.exe`（可置于程序目录、`PATH` 或通过 WinGet 安装）；虚拟摄像头需要 [OBS Studio](https://obsproject.com/)
+
 ## 主要功能
+- **Wi-Fi 无线直连（Pocket 3）**：BLE 一键唤醒热点并安全获取凭据（密码仅存内存）、DUML 控制云台与变焦、Pro 模式机内参数双向同步（曝光/ISO/快门/EV/白平衡/色彩/对焦/产品展示/编码/声道）、拍摄模式与规格切换、机内 ActiveTrack 框选跟随与点选对焦。
+- **机内相册与回放**：浏览微 SD 卡视频/照片缩略图、流畅代理 `.LRF` / 原片在线预览、照片缩放查看、断点续传下载与二次确认删除。
 - **三轴云台与数码变焦**：60Hz 临界阻尼液压平滑控制、默认折叠的虚拟摇杆、画布拖拽（支持水平/垂直反向与指示器开关）、滑块双击即时回正、预设机位。
-- **实时调色与监看**：内置 D-Log M / HLG 还原、自定义 `.cube` 3D LUT、曝光/对比度/饱和度/Gamma/色温/色调/锐化、构图参考线、斑马纹、伪色彩（IRE）、峰值对焦、直方图与波形图。
+- **实时调色与监看**：内置 D-Log M / HLG 还原、自定义 `.cube` 3D LUT（三线性插值）、曝光/对比度/饱和度/Gamma/色温/色调/锐化、构图参考线、斑马纹、伪色彩（IRE）、峰值对焦、直方图、波形图与四角独立定位 HUD。
 - **物体与人脸追踪**：`OpenCvSharp4` CSRT / KCF 任意目标框选追踪、Windows 原生 `FaceDetector` 人脸追踪，以及机内 ActiveTrack 协同模式。
 - **输出与音频**：WASAPI 实时双声道电平表与系统输入音量控制、FFmpeg H.264/AAC 本地录制（MP4/MKV）、倒计时截图、纯 C# 共享内存直写 OBS Virtual Camera。
 - **多语言热切换**：支持 **跟随系统 / Auto**、**简体中文**、**繁體中文**、**English**、**日本語**，设置页实时生效无需重启。
-- **设置、诊断与关于**：机型适配与设备选择、UVC/UAC 能力自检矩阵、诊断摘要复制与诊断包导出、内置更新日志查看器。
+- **设置、诊断与关于**：机型适配与设备选择、UVC/UAC 能力自检矩阵、诊断摘要复制与诊断包导出、Wi-Fi 连接日志与原始 DUML 调试、内置更新日志查看器。
 
 ## 目录结构
 - `OsmoMimo.sln` — 解决方案入口（`x64`）

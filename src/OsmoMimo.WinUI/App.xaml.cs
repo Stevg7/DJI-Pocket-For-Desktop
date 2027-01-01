@@ -28,6 +28,8 @@ public partial class App : Application
         LogCrash("XamlUnhandled", e.Exception, e.Message);
     }
 
+    private const long MaxCrashLogBytes = 1024 * 1024; // 1 MB
+
     private static void LogCrash(string kind, Exception? ex, string extra = "")
     {
         try
@@ -35,6 +37,11 @@ public partial class App : Application
             var path = Path.Combine(Path.GetDirectoryName(Core.Models.AppSettings.ResolveConfigFile()) ?? AppContext.BaseDirectory, "last_crash.log");
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            if (File.Exists(path) && new FileInfo(path).Length >= MaxCrashLogBytes)
+            {
+                var backup = path + ".old";
+                File.Move(path, backup, overwrite: true);
+            }
             var text = $"[{DateTime.Now:O}] {kind} {extra}\n{ex}\n\n";
             File.AppendAllText(path, text);
         }

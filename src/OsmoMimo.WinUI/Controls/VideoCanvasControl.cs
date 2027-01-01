@@ -379,6 +379,27 @@ public sealed class VideoCanvasControl : Grid
         _wb.Invalidate();
     }
 
+    public void UpdateFrameBgra(byte[] bgraBytes, int w, int h)
+    {
+        if (w <= 0 || h <= 0 || bgraBytes.Length < w * h * 4) return;
+        if (_wb == null || _wbW != w || _wbH != h)
+        {
+            _wb = new WriteableBitmap(w, h);
+            _wbW = w;
+            _wbH = h;
+            _videoImage.Source = _wb;
+            _placeholderText.Visibility = Visibility.Collapsed;
+            ComputeDrawRect();
+            RedrawOverlay();
+        }
+        using (var stream = _wb.PixelBuffer.AsStream())
+        {
+            stream.Seek(0, SeekOrigin.Begin);
+            stream.Write(bgraBytes, 0, w * h * 4);
+        }
+        _wb.Invalidate();
+    }
+
     private void ComputeDrawRect()
     {
         double cw = ActualWidth, ch = ActualHeight;

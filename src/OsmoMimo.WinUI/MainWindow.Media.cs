@@ -17,128 +17,370 @@ namespace OsmoMimo.WinUI;
 
 public sealed partial class MainWindow
 {
-    private void OnRenderTick()
+    private readonly object _processedLock = new();
+    private Thread? _pipelineThread;
+    private volatile bool _pipelineRunning;
+    private byte[]? _pendingMainBgra;
+    private int _pendingMainW, _pendingMainH, _pendingFullW, _pendingFullH;
+    private long _pendingMainSeq, _shownMainSeq;
+    private byte[]? _pendingHistBgra;
+    private int _pendingHistW, _pendingHistH;
+    private long _pendingHistSeq, _shownHistSeq;
+    private byte[]? _pendingWaveBgra;
+    private int _pendingWaveW, _pendingWaveH;
+    private long _pendingWaveSeq, _shownWaveSeq;
+    private byte[]? _writeMainBgra, _writeHistBgra, _writeWaveBgra;
+    private TrackRect? _pendingTrackBox;
+    private string _pendingTrackState = "idle";
+    private string _pendingTrackLabel = "";
+    private (double X, double Y)? _pendingTrackTarget;
+    private int _pendingPreviewW, _pendingPreviewH;
+    private TrackResult? _pendingTrackResult;
+    private long _pendingTrackUiSeq, _shownTrackUiSeq;
+    private volatile int _lastDisplayFullW, _lastDisplayFullH;
+
+    private void StartFramePipeline()
     {
-        Mat? raw;
-        bool gotFrame = (_useWifiVideo && _wifi.IsConnected)
-            ? _wifi.TryAcquireLatestFrame(ref _lastWifiFrameSeq, out raw)
-            : _capture.TryAcquireLatestFrame(ref _lastFrameSeq, out raw);
-        if (!gotFrame || raw == null)
+        if (_pipelineRunning) return;
+        _pipelineRunning = true;
+        _pipelineThread = new Thread(FramePipelineLoop)
         {
-            if (_recorder.IsRecording) UpdateRecBadge();
-            return;
-        }
+            IsBackground = true,
+            Name = "FramePipelineLoop",
+        };
+        _pipelineThread.SetApartmentState(ApartmentState.MTA);
+        _pipelineThread.Start();
+    }
 
-        _lastRawFrame?.Dispose();
-        _lastRawFrame = raw;
-        int fullW = raw.Cols, fullH = raw.Rows;
+    private void StopFramePipeline()
+    {
+        _pipelineRunning = false;
+        _pipelineThread?.Join(1000);
+        _pipelineThread = null;
+    }
 
-        bool needFullGraded = (_recorder.IsRecording && _settings.Recording.ApplyColorToRecord) || _vcam.IsActive;
-        Mat? fullGraded = null;
-        if (needFullGraded)
+    private static ColorSettings SnapshotColor(ColorSettings s) => new()
+    {
+        Profile = s.Profile,
+        LutPath = s.LutPath,
+        LutIntensity = s.LutIntensity,
+        Ev = s.Ev,
+        Brightness = s.Brightness,
+        Contrast = s.Contrast,
+        Saturation = s.Saturation,
+        Gamma = s.Gamma,
+        Temperature = s.Temperature,
+        Tint = s.Tint,
+        Sharpness = s.Sharpness,
+        MirrorH = s.MirrorH,
+        FlipV = s.FlipV,
+        RotateDeg = s.RotateDeg,
+    };
+
+    private static MonitorSettings SnapshotMonitor(MonitorSettings m) => new()
+    {
+        GridMode = m.GridMode,
+        ZebraEnabled = m.ZebraEnabled,
+        ZebraThreshold = m.ZebraThreshold,
+        FalseColor = m.FalseColor,
+        FocusPeaking = m.FocusPeaking,
+        PeakingColor = m.PeakingColor,
+        PeakingThreshold = m.PeakingThreshold,
+        ShowHistogram = m.ShowHistogram,
+        ShowWaveform = m.ShowWaveform,
+        ShowHud = m.ShowHud,
+    };
+
+    private static TrackingSettings SnapshotTracking(TrackingSettings t) => new()
+    {
+        Enabled = t.Enabled,
+        Mode = t.Mode,
+        Algorithm = t.Algorithm,
+        Framing = t.Framing,
+        Headroom = t.Headroom,
+        TargetY = t.TargetY,
+        Sensitivity = t.Sensitivity,
+        Deadzone = t.Deadzone,
+        AutoZoom = t.AutoZoom,
+        TargetFaceRatio = t.TargetFaceRatio,
+    };
+
+    private static byte[] CopyMatToBgraBuffer(Mat bgr, ref byte[]? reusable)
+    {
+        int w = bgr.Cols, h = bgr.Rows;
+        int len = w * h * 4;
+        if (reusable == null || reusable.Length != len)
+            reusable = new byte[len];
+        using var bgra = new Mat();
+        Cv2.CvtColor(bgr, bgra, ColorConversionCodes.BGR2BGRA);
+        if (bgra.IsContinuous())
         {
-            fullGraded = _color.Process(raw, _settings.Color, applyTransform: true);
-            if (_recorder.IsRecording && _settings.Recording.ApplyColorToRecord)
-                _recorder.PushFrame(fullGraded);
-            if (_vcam.IsActive)
-                _vcam.Send(fullGraded);
-        }
-        else if (_recorder.IsRecording)
-        {
-            _recorder.PushFrame(raw);
-        }
-
-        // Fast preview path: keep crisp native 1080P (<=1920px) when clean;
-        // downscale to <=1280px only when pixel-level overlays or PC tracking are active.
-        bool heavyFx = _settings.Monitor.ZebraEnabled
-                       || _settings.Monitor.FalseColor
-                       || _settings.Monitor.FocusPeaking
-                       || (_settings.Tracking.Enabled && !_coopMode);
-        int previewMaxEdge = heavyFx ? 1280 : 1920;
-
-        Mat previewSrc;
-        bool ownsPreviewSrc = false;
-        if (fullGraded != null)
-        {
-            previewSrc = DownscaleForPreview(fullGraded, previewMaxEdge, out ownsPreviewSrc);
+            System.Runtime.InteropServices.Marshal.Copy(bgra.Data, reusable, 0, len);
         }
         else
         {
-            var scaled = DownscaleForPreview(raw, previewMaxEdge, out bool ownsScaled);
-            previewSrc = _color.Process(scaled, _settings.Color, applyTransform: true);
-            if (ownsScaled) scaled.Dispose();
-            ownsPreviewSrc = true;
+            int rowBytes = w * 4;
+            int step = (int)bgra.Step();
+            for (int y = 0; y < h; y++)
+                System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(bgra.Data, y * step), reusable, y * rowBytes, rowBytes);
         }
+        return reusable;
+    }
 
-        try
+    private void FramePipelineLoop()
+    {
+        while (_pipelineRunning)
         {
-            // PC-side tracking every 2nd frame (~15-30Hz)
-            _trackTick++;
-            if (_settings.Tracking.Enabled && !_coopMode && (_trackTick % 2 == 0))
+            Mat? raw;
+            bool wifiActive = _useWifiVideo && _wifi.IsConnected;
+            bool gotFrame;
+            if (wifiActive)
             {
-                var tr = _tracker.Update(previewSrc, _settings.Tracking);
-                _lastTrackBox = tr.Box;
-                _lastTrackState = tr.State;
-                _lastTrackLabel = tr.Label;
-                _lastTrackTarget = tr.TargetNorm;
-                double vp = _settings.Color.MirrorH ? -tr.VelPan : tr.VelPan;
-                double vt = _settings.Color.FlipV ? -tr.VelTilt : tr.VelTilt;
-                _hw.SetVelocity(pan: vp, tilt: vt, zoom: _settings.Tracking.AutoZoom ? tr.VelZoom : null);
-                UpdateTrackStatusLabel(tr);
+                long seq = Interlocked.Read(ref _lastWifiFrameSeq);
+                gotFrame = _wifi.TryAcquireLatestFrame(ref seq, out raw);
+                if (gotFrame) Interlocked.Exchange(ref _lastWifiFrameSeq, seq);
             }
-            else if (!_settings.Tracking.Enabled)
+            else
             {
-                if (_wifi.IsConnected && _lastWifiTelemetry.HasActiveTrackBox)
+                long seq = Interlocked.Read(ref _lastFrameSeq);
+                gotFrame = _capture.TryAcquireLatestFrame(ref seq, out raw);
+                if (gotFrame) Interlocked.Exchange(ref _lastFrameSeq, seq);
+            }
+
+            if (!gotFrame || raw == null)
+            {
+                Thread.Sleep(4);
+                continue;
+            }
+
+            var colorSnap = SnapshotColor(_settings.Color);
+            var monitorSnap = SnapshotMonitor(_settings.Monitor);
+            var trackSnap = SnapshotTracking(_settings.Tracking);
+            bool applyRecColor = _settings.Recording.ApplyColorToRecord;
+            bool coop = _coopMode;
+            var wifiTel = _lastWifiTelemetry;
+
+            int fullW = raw.Cols, fullH = raw.Rows;
+            lock (_rawFrameLock)
+            {
+                _lastRawFrame?.Dispose();
+                _lastRawFrame = raw.Clone();
+            }
+
+            Mat? fullGraded = null;
+            Mat? previewSrc = null;
+            bool ownsPreviewSrc = false;
+
+            try
+            {
+                bool recActive = _recorder.IsRecording;
+                bool vcamActive = _vcam.IsActive;
+                bool needFullGraded = (recActive && applyRecColor) || vcamActive;
+                if (needFullGraded)
                 {
-                    int pw = previewSrc.Cols, ph = previewSrc.Rows;
-                    int bw = Math.Max(8, (int)Math.Round(_lastWifiTelemetry.TrackW * pw));
-                    int bh = Math.Max(8, (int)Math.Round(_lastWifiTelemetry.TrackH * ph));
-                    int bx = Math.Clamp((int)Math.Round(_lastWifiTelemetry.TrackCx * pw - bw * 0.5), 0, Math.Max(0, pw - bw));
-                    int by = Math.Clamp((int)Math.Round(_lastWifiTelemetry.TrackCy * ph - bh * 0.5), 0, Math.Max(0, ph - bh));
-                    _lastTrackBox = new TrackRect(bx, by, bw, bh);
-                    _lastTrackState = "tracking";
-                    _lastTrackLabel = _lastWifiTelemetry.TrackType == 0x01 ? "人脸跟随" : "智能跟随";
-                    _lastTrackTarget = null;
+                    fullGraded = _color.Process(raw, colorSnap, applyTransform: true);
+                    if (recActive && applyRecColor)
+                        _recorder.PushFrame(fullGraded);
+                    if (vcamActive)
+                        _vcam.Send(fullGraded);
+                }
+                else if (recActive)
+                {
+                    // Always apply rotation/mirror/flip even when color grading is not baked into recording
+                    using var transformed = _color.ApplyTransform(raw, colorSnap);
+                    _recorder.PushFrame(transformed);
+                }
+
+                bool heavyFx = monitorSnap.ZebraEnabled
+                               || monitorSnap.FalseColor
+                               || monitorSnap.FocusPeaking
+                               || (trackSnap.Enabled && !coop);
+                int previewMaxEdge = heavyFx ? 1280 : 1920;
+
+                if (fullGraded != null)
+                {
+                    previewSrc = DownscaleForPreview(fullGraded, previewMaxEdge, out ownsPreviewSrc);
                 }
                 else
                 {
-                    _lastTrackBox = null;
-                    _lastTrackState = "idle";
+                    var scaled = DownscaleForPreview(raw, previewMaxEdge, out bool ownsScaled);
+                    previewSrc = _color.Process(scaled, colorSnap, applyTransform: true);
+                    if (ownsScaled) scaled.Dispose();
+                    ownsPreviewSrc = true;
+                }
+
+                // Tracking (runs entirely off the UI thread, including blocking FaceDetector calls)
+                _trackTick++;
+                TrackRect? tBox = _lastTrackBox;
+                string tState = _lastTrackState;
+                string tLabel = _lastTrackLabel;
+                (double X, double Y)? tTarget = _lastTrackTarget;
+                TrackResult? newTrackRes = null;
+
+                if (trackSnap.Enabled && !coop && (_trackTick % 2 == 0))
+                {
+                    TrackResult tr;
+                    lock (_trackerLock)
+                    {
+                        tr = _tracker.Update(previewSrc, trackSnap);
+                    }
+                    tBox = tr.Box;
+                    tState = tr.State;
+                    tLabel = tr.Label;
+                    tTarget = tr.TargetNorm;
+                    newTrackRes = tr;
+                    double vp = colorSnap.MirrorH ? -tr.VelPan : tr.VelPan;
+                    double vt = colorSnap.FlipV ? -tr.VelTilt : tr.VelTilt;
+                    _hw.SetVelocity(pan: vp, tilt: vt, zoom: trackSnap.AutoZoom ? tr.VelZoom : null);
+                }
+                else if (!trackSnap.Enabled)
+                {
+                    if (_wifi.IsConnected && wifiTel.HasActiveTrackBox)
+                    {
+                        int pw = previewSrc.Cols, ph = previewSrc.Rows;
+                        int bw = Math.Max(8, (int)Math.Round(wifiTel.TrackW * pw));
+                        int bh = Math.Max(8, (int)Math.Round(wifiTel.TrackH * ph));
+                        int bx = Math.Clamp((int)Math.Round(wifiTel.TrackCx * pw - bw * 0.5), 0, Math.Max(0, pw - bw));
+                        int by = Math.Clamp((int)Math.Round(wifiTel.TrackCy * ph - bh * 0.5), 0, Math.Max(0, ph - bh));
+                        tBox = new TrackRect(bx, by, bw, bh);
+                        tState = "tracking";
+                        tLabel = wifiTel.TrackType == 0x01 ? "人脸跟随" : "智能跟随";
+                        tTarget = null;
+                    }
+                    else
+                    {
+                        tBox = null;
+                        tState = "idle";
+                    }
+                }
+                _lastTrackBox = tBox;
+                _lastTrackState = tState;
+                _lastTrackLabel = tLabel;
+                _lastTrackTarget = tTarget;
+
+                // Monitor overlays (zebra / false color / peaking)
+                _overlayPhase = (_overlayPhase + 1) % 600;
+                using var display = _scopes.ApplyMonitorOverlays(previewSrc, monitorSnap, _overlayPhase);
+                var mainBuf = CopyMatToBgraBuffer(display, ref _writeMainBgra);
+                int dispW = display.Cols, dispH = display.Rows;
+
+                byte[]? histBuf = null; int histW = 0, histH = 0;
+                byte[]? waveBuf = null; int waveW = 0, waveH = 0;
+                _scopeTick++;
+                if ((monitorSnap.ShowHistogram || monitorSnap.ShowWaveform) && (_scopeTick % 3 == 0))
+                {
+                    if (monitorSnap.ShowHistogram)
+                    {
+                        using var hist = _scopes.ComputeHistogramImage(previewSrc);
+                        histBuf = CopyMatToBgraBuffer(hist, ref _writeHistBgra);
+                        histW = hist.Cols; histH = hist.Rows;
+                    }
+                    if (monitorSnap.ShowWaveform)
+                    {
+                        using var wave = _scopes.ComputeWaveformImage(previewSrc);
+                        waveBuf = CopyMatToBgraBuffer(wave, ref _writeWaveBgra);
+                        waveW = wave.Cols; waveH = wave.Rows;
+                    }
+                }
+
+                lock (_processedLock)
+                {
+                    (_pendingMainBgra, _writeMainBgra) = (mainBuf, _pendingMainBgra);
+                    _pendingMainW = dispW;
+                    _pendingMainH = dispH;
+                    _pendingFullW = fullW;
+                    _pendingFullH = fullH;
+                    _pendingMainSeq++;
+
+                    _pendingTrackBox = tBox;
+                    _pendingTrackState = tState;
+                    _pendingTrackLabel = tLabel;
+                    _pendingTrackTarget = tTarget;
+                    _pendingPreviewW = previewSrc.Cols;
+                    _pendingPreviewH = previewSrc.Rows;
+                    if (newTrackRes != null)
+                    {
+                        _pendingTrackResult = newTrackRes;
+                        _pendingTrackUiSeq++;
+                    }
+
+                    if (histBuf != null)
+                    {
+                        (_pendingHistBgra, _writeHistBgra) = (histBuf, _pendingHistBgra);
+                        _pendingHistW = histW; _pendingHistH = histH;
+                        _pendingHistSeq++;
+                    }
+                    if (waveBuf != null)
+                    {
+                        (_pendingWaveBgra, _writeWaveBgra) = (waveBuf, _pendingWaveBgra);
+                        _pendingWaveW = waveW; _pendingWaveH = waveH;
+                        _pendingWaveSeq++;
+                    }
                 }
             }
-
-            // Monitor overlays (zebra / false color / peaking)
-            _overlayPhase = (_overlayPhase + 1) % 600;
-            using var display = _scopes.ApplyMonitorOverlays(previewSrc, _settings.Monitor, _overlayPhase);
-            CanvasView.UpdateFrame(display);
-            CanvasView.SetTrackingOverlay(_lastTrackBox, _lastTrackState, _lastTrackLabel, _lastTrackTarget, previewSrc.Cols, previewSrc.Rows);
-            _pip?.UpdateFrame(display);
-
-            // Scopes at ~10Hz
-            _scopeTick++;
-            if ((_settings.Monitor.ShowHistogram || _settings.Monitor.ShowWaveform) && (_scopeTick % 3 == 0))
+            catch { }
+            finally
             {
-                if (_settings.Monitor.ShowHistogram)
-                {
-                    using var hist = _scopes.ComputeHistogramImage(previewSrc);
-                    UpdateScopeBitmap(HistImage, hist);
-                }
-                if (_settings.Monitor.ShowWaveform)
-                {
-                    using var wave = _scopes.ComputeWaveformImage(previewSrc);
-                    UpdateScopeBitmap(WaveImage, wave);
-                }
+                if (ownsPreviewSrc) previewSrc?.Dispose();
+                fullGraded?.Dispose();
+                raw.Dispose();
             }
+        }
+    }
 
+    private void OnRenderTick()
+    {
+        byte[]? mainBuf = null; int mainW = 0, mainH = 0, fullW = 0, fullH = 0;
+        byte[]? histBuf = null; int histW = 0, histH = 0;
+        byte[]? waveBuf = null; int waveW = 0, waveH = 0;
+        TrackRect? tBox = null; string tState = "idle", tLabel = "";
+        (double X, double Y)? tTarget = null; int pw = 0, ph = 0;
+        TrackResult? trackRes = null;
+
+        lock (_processedLock)
+        {
+            if (_pendingMainSeq != _shownMainSeq && _pendingMainBgra != null)
+            {
+                _shownMainSeq = _pendingMainSeq;
+                mainBuf = _pendingMainBgra;
+                mainW = _pendingMainW; mainH = _pendingMainH;
+                fullW = _pendingFullW; fullH = _pendingFullH;
+                tBox = _pendingTrackBox; tState = _pendingTrackState;
+                tLabel = _pendingTrackLabel; tTarget = _pendingTrackTarget;
+                pw = _pendingPreviewW; ph = _pendingPreviewH;
+            }
+            if (_pendingTrackUiSeq != _shownTrackUiSeq && _pendingTrackResult != null)
+            {
+                _shownTrackUiSeq = _pendingTrackUiSeq;
+                trackRes = _pendingTrackResult;
+            }
+            if (_pendingHistSeq != _shownHistSeq && _pendingHistBgra != null)
+            {
+                _shownHistSeq = _pendingHistSeq;
+                histBuf = _pendingHistBgra;
+                histW = _pendingHistW; histH = _pendingHistH;
+            }
+            if (_pendingWaveSeq != _shownWaveSeq && _pendingWaveBgra != null)
+            {
+                _shownWaveSeq = _pendingWaveSeq;
+                waveBuf = _pendingWaveBgra;
+                waveW = _pendingWaveW; waveH = _pendingWaveH;
+            }
+        }
+
+        if (mainBuf != null)
+        {
+            _lastDisplayFullW = fullW;
+            _lastDisplayFullH = fullH;
+            CanvasView.UpdateFrameBgra(mainBuf, mainW, mainH);
+            CanvasView.SetTrackingOverlay(tBox, tState, tLabel, tTarget, pw, ph);
+            _pip?.UpdateFrameBgra(mainBuf, mainW, mainH);
             var (hudTl, hudTr, hudBl, hudBr) = BuildHudCorners(fullW, fullH);
             CanvasView.UpdateHudCorners(hudTl, hudTr, hudBl, hudBr);
         }
-        finally
-        {
-            if (ownsPreviewSrc) previewSrc.Dispose();
-            fullGraded?.Dispose();
-        }
-
+        if (trackRes != null) UpdateTrackStatusLabel(trackRes);
+        if (histBuf != null) UpdateScopeBitmapBgra(HistImage, histBuf, histW, histH);
+        if (waveBuf != null) UpdateScopeBitmapBgra(WaveImage, waveBuf, waveW, waveH);
         if (_recorder.IsRecording) UpdateRecBadge();
     }
 
@@ -153,19 +395,17 @@ public sealed partial class MainWindow
         return dst;
     }
 
-    private static unsafe void UpdateScopeBitmap(Image target, Mat bgr)
+    private static void UpdateScopeBitmapBgra(Image target, byte[] bgraBytes, int w, int h)
     {
-        int w = bgr.Cols, h = bgr.Rows;
+        if (w <= 0 || h <= 0 || bgraBytes.Length < w * h * 4) return;
         if (target.Source is not WriteableBitmap wb || wb.PixelWidth != w || wb.PixelHeight != h)
         {
             wb = new WriteableBitmap(w, h);
             target.Source = wb;
         }
-        using var bgra = new Mat();
-        Cv2.CvtColor(bgr, bgra, ColorConversionCodes.BGR2BGRA);
         using var stream = wb.PixelBuffer.AsStream();
         stream.Seek(0, SeekOrigin.Begin);
-        stream.Write(new ReadOnlySpan<byte>(bgra.DataPointer, w * h * 4));
+        stream.Write(bgraBytes, 0, w * h * 4);
         wb.Invalidate();
     }
 
@@ -276,10 +516,21 @@ public sealed partial class MainWindow
     private void ToggleLocalRecord()
     {
         if (_recorder.IsRecording) { _recorder.Stop(); return; }
-        if (_lastRawFrame == null) { SetStatus(Loc.T("st_no_frame_rec"), true); return; }
-        var sz = _color.ApplyTransform(_lastRawFrame, _settings.Color);
-        int w = sz.Cols, h = sz.Rows;
-        sz.Dispose();
+        if (!OsmoMimo.Core.Media.FfmpegLocator.IsAvailable())
+        {
+            ShowFfmpegMissingBanner();
+            SetStatus(Loc.T("ffmpeg_banner_title"), true);
+            return;
+        }
+        Mat? rawSnap;
+        lock (_rawFrameLock) rawSnap = _lastRawFrame?.Clone();
+        if (rawSnap == null) { SetStatus(Loc.T("st_no_frame_rec"), true); return; }
+        int w, h;
+        using (rawSnap)
+        using (var sz = _color.ApplyTransform(rawSnap, _settings.Color))
+        {
+            w = sz.Cols; h = sz.Rows;
+        }
         int fps = (int)Math.Max(15, Math.Round(_frameStats.Fps > 5 ? _frameStats.Fps : _settings.PreferredFps));
         string aud = _settings.Recording.RecordAudio ? _currentAudioName : "";
         _recorder.Start(_settings.Recording.RecordDir, w, h, fps, _settings.Recording.Container, _settings.Recording.VideoBitrateMbps, aud, GetActiveProfile().FilePrefix);
@@ -332,18 +583,23 @@ public sealed partial class MainWindow
 
     private void SaveSnapshotNow()
     {
-        if (_lastRawFrame == null) { SetStatus(Loc.T("st_no_frame_snap"), true); return; }
+        Mat? rawSnap;
+        lock (_rawFrameLock) rawSnap = _lastRawFrame?.Clone();
+        if (rawSnap == null) { SetStatus(Loc.T("st_no_frame_snap"), true); return; }
         try
         {
             Directory.CreateDirectory(_settings.Recording.SnapshotDir);
             string ext = _settings.Recording.SnapshotFormat == "jpg" ? "jpg" : "png";
             string prefix = GetActiveProfile().FilePrefix;
             string outPath = Path.Combine(_settings.Recording.SnapshotDir, $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss_fff}.{ext}");
-            using var graded = _color.Process(_lastRawFrame, _settings.Color, applyTransform: true);
-            if (ext == "jpg")
-                Cv2.ImWrite(outPath, graded, new ImageEncodingParam(ImwriteFlags.JpegQuality, _settings.Recording.JpegQuality));
-            else
-                Cv2.ImWrite(outPath, graded);
+            using (rawSnap)
+            using (var graded = _color.Process(rawSnap, _settings.Color, applyTransform: true))
+            {
+                if (ext == "jpg")
+                    Cv2.ImWrite(outPath, graded, new ImageEncodingParam(ImwriteFlags.JpegQuality, _settings.Recording.JpegQuality));
+                else
+                    Cv2.ImWrite(outPath, graded);
+            }
             _flashAlpha = 0.85;
             CanvasView.SetFlashAlpha(_flashAlpha);
             _flashTimer.Start();
@@ -397,6 +653,17 @@ public sealed partial class MainWindow
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox or PasswordBox) return;
+        // Block camera/gimbal shortcuts while the in-camera album window holds playback mode
+        if (_albumWin != null)
+        {
+            if (e.Key is VirtualKey.C or VirtualKey.Space or VirtualKey.P or VirtualKey.W or VirtualKey.A
+                or VirtualKey.S or VirtualKey.D or VirtualKey.Up or VirtualKey.Down or VirtualKey.Left
+                or VirtualKey.Right or VirtualKey.Q or VirtualKey.E or VirtualKey.R or VirtualKey.F)
+            {
+                e.Handled = true;
+            }
+            return;
+        }
         var k = e.Key;
         switch (k)
         {
@@ -438,6 +705,8 @@ public sealed partial class MainWindow
         TabSettings.Visibility = ReferenceEquals(sender.SelectedItem, SelSettings) ? Visibility.Visible : Visibility.Collapsed;
         if (ReferenceEquals(sender.SelectedItem, SelWifi))
             _ = RefreshWirelessStatusAsync();
+        if (ReferenceEquals(sender.SelectedItem, SelOutput))
+            EnsureAudioConnectedIfNeeded();
     }
 
     private void OnJoystickExpanderChanged(object sender, object e)
@@ -512,8 +781,11 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Close,
             RequestedTheme = ElementTheme.Dark,
         };
-        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        if (await DialogHelper.ShowSafeAsync(dlg) == ContentDialogResult.Primary)
         {
+            _saveTimer.Stop();
+            _settingsDirty = false;
+            _skipSaveOnExit = true;
             var fresh = new AppSettings();
             fresh.Save();
             SetStatus(Loc.T("st_reset_done"), true);
@@ -633,7 +905,7 @@ public sealed partial class MainWindow
             DefaultButton = ContentDialogButton.Primary,
             RequestedTheme = ElementTheme.Dark,
         };
-        if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(tb.Text))
+        if (await DialogHelper.ShowSafeAsync(dlg) == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(tb.Text))
         {
             _settings.Presets.Add(new GimbalPreset
             {
@@ -707,21 +979,31 @@ public sealed partial class MainWindow
         GridCombo.SelectedIndex = next;
     }
 
-    private static readonly (string Label, string Tag)[] HudCornerOptions =
+    private static readonly (string LocKey, string Tag)[] HudCornerOptions =
     {
-        ("隐藏", "off"), ("左上", "tl"), ("右上", "tr"), ("左下", "bl"), ("右下", "br"),
+        ("hud_off", "off"), ("hud_tl", "tl"), ("hud_tr", "tr"), ("hud_bl", "bl"), ("hud_br", "br"),
     };
 
     private static void InitHudPosCombo(ComboBox combo, string selectedTag)
     {
-        combo.Items.Clear();
+        if (combo.Items.Count == HudCornerOptions.Length)
+        {
+            for (int i = 0; i < HudCornerOptions.Length; i++)
+            {
+                if (combo.Items[i] is ComboBoxItem existing)
+                    existing.Content = Loc.T(HudCornerOptions[i].LocKey);
+            }
+        }
+        else
+        {
+            combo.Items.Clear();
+            foreach (var opt in HudCornerOptions)
+                combo.Items.Add(new ComboBoxItem { Content = Loc.T(opt.LocKey), Tag = opt.Tag });
+        }
         int idx = 0;
         for (int i = 0; i < HudCornerOptions.Length; i++)
-        {
-            combo.Items.Add(new ComboBoxItem { Content = HudCornerOptions[i].Label, Tag = HudCornerOptions[i].Tag });
             if (HudCornerOptions[i].Tag == selectedTag) idx = i;
-        }
-        combo.SelectedIndex = idx;
+        if (combo.SelectedIndex != idx) combo.SelectedIndex = idx;
     }
 
     private static string GetHudPosTag(ComboBox combo, string fallback) =>
@@ -836,14 +1118,24 @@ public sealed partial class MainWindow
             SetStatus($"已启动机内{tName}跟随", true);
             return;
         }
-        if (_lastRawFrame == null) return;
+        Mat? rawSnap;
+        lock (_rawFrameLock) rawSnap = _lastRawFrame?.Clone();
+        if (rawSnap == null) return;
         if (_coopMode) SetCoopMode(false);
         CanvasView.BoxSelectMode = false;
         PillBoxTrack.IsChecked = false;
         BtnBoxSelect.IsChecked = false;
         BtnWifiBoxSelect.IsChecked = false;
-        using var pv = _color.Process(_lastRawFrame, _settings.Color, applyTransform: true);
-        if (_tracker.InitObjectRoi(pv, rect, _settings.Tracking.Algorithm))
+        bool initialized;
+        using (rawSnap)
+        using (var pv = _color.Process(rawSnap, _settings.Color, applyTransform: true))
+        {
+            lock (_trackerLock)
+            {
+                initialized = _tracker.InitObjectRoi(pv, rect, _settings.Tracking.Algorithm);
+            }
+        }
+        if (initialized)
         {
             _settings.Tracking.Mode = "object";
             _settings.Tracking.Enabled = true;
@@ -860,7 +1152,7 @@ public sealed partial class MainWindow
         if (en)
         {
             if (_coopMode) SetCoopMode(false);
-            _tracker.Reset();
+            lock (_trackerLock) { _tracker.Reset(); }
             _settings.Tracking.Mode = "face";
             _settings.Tracking.Enabled = true;
             TrackStatusLbl.Text = Loc.T("track_face_on");
@@ -875,7 +1167,7 @@ public sealed partial class MainWindow
         if (_wifi.IsConnected && ChkWifiBoxActiveTrack?.IsChecked == true)
             _wifi.QueueCommand(OsmoMimo.Core.Hardware.Wifi.Pocket3WifiCommands.ActiveTrackStop());
         _settings.Tracking.Enabled = false;
-        _tracker.Reset();
+        lock (_trackerLock) { _tracker.Reset(); }
         _hw.SetVelocity(pan: 0, tilt: 0, zoom: 0);
         BtnTrackFace.IsChecked = false;
         BtnBoxSelect.IsChecked = false;
@@ -945,6 +1237,7 @@ public sealed partial class MainWindow
     private void OnAudioDeviceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_suppressUiEvents || AudioCombo.SelectedItem is not ComboBoxItem ci || ci.Tag is not string id) return;
+        _selectedAudioId = id;
         _settings.PreferredAudioDevice = ci.Content?.ToString() ?? "";
         _settings.Save();
         ConnectAudioAsync(id);
@@ -993,6 +1286,11 @@ public sealed partial class MainWindow
         if (_wifi.IsConnected)
         {
             if (_albumWin != null) return;
+            if (_lastWifiTelemetry.ShootingModeCode != 0x05)
+            {
+                SetStatus(Loc.T("wifi_timer_photo_only"), true);
+                return;
+            }
             int cur = (Environment.TickCount64 - _lastWifiCountdownCmdTs < 2000)
                 ? _wifiCountdownPending
                 : (_lastWifiTelemetry.PhotoCountdownSec ?? 0);
@@ -1026,13 +1324,16 @@ public sealed partial class MainWindow
     {
         if (_wifi.IsConnected)
         {
+            bool isPhotoMode = _lastWifiTelemetry.ShootingModeCode == 0x05;
             int cd = (Environment.TickCount64 - _lastWifiCountdownCmdTs < 2000)
                 ? _wifiCountdownPending
                 : (_lastWifiTelemetry.PhotoCountdownSec ?? 0);
-            PillTimer.IsEnabled = _albumWin == null;
+            PillTimer.IsEnabled = _albumWin == null && isPhotoMode;
             PillTimer.IsChecked = cd > 0;
             PillTimerText.Text = cd > 0 ? $"机内 {cd}s" : "机内定时关";
-            ToolTipService.SetToolTip(PillTimer, "点击循环设置机内拍照倒计时（关 / 3s / 5s / 7s）");
+            ToolTipService.SetToolTip(PillTimer, isPhotoMode
+                ? "点击循环设置机内拍照倒计时（关 / 3s / 5s / 7s）"
+                : Loc.T("wifi_timer_photo_only"));
             return;
         }
         PillTimer.IsEnabled = true;

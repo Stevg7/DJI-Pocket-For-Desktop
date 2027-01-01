@@ -48,6 +48,10 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
     private bool _fallbackAttempted;
     private bool _confirmedExit;
     private bool _closeDialogOpen;
+    private bool _skipSaveOnExit;
+    private bool _audioAutoConnectDone;
+    private bool _audioConnected;
+    private string _selectedAudioId = "";
     private CaptureConfig? _lastGoodCfg;
     private CaptureConfig? _pendingCfg;
     private AxisPose _axesState = new(0, 0, 0, 100);
@@ -56,6 +60,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
     private (double X, double Y) _joystickVec;
     private (double X, double Y) _canvasDragVec;
     private readonly HashSet<VirtualKey> _heldKeys = new();
+    private readonly object _rawFrameLock = new();
+    private readonly object _trackerLock = new();
     private long _lastFrameSeq = -1;
     private Mat? _lastRawFrame;
     private FrameStats _frameStats;
@@ -76,6 +82,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
     private readonly DispatcherTimer _countdownTimer = new();
     private readonly DispatcherTimer _flashTimer = new();
     private readonly DispatcherTimer _switchWatchdog = new();
+    private readonly DispatcherTimer _saveTimer = new();
+    private bool _settingsDirty;
 
     private static readonly (string Key, string LocKey)[] GridModes =
     {
@@ -100,6 +108,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         ResizeForDpi(1380, 880);
         AppWindow.Closing += OnAppWindowClosing;
         AppWindow.Changed += OnAppWindowChanged;
+        Activated += OnWindowActivated;
         TitleDragArea.SizeChanged += (_, _) => UpdateDragRegion();
         CaptionButtons.SizeChanged += (_, _) => UpdateDragRegion();
         AppTitleBar.Loaded += (_, _) => UpdateDragRegion();
@@ -130,7 +139,11 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _switchWatchdog.Interval = TimeSpan.FromSeconds(15);
         _switchWatchdog.Tick += (_, _) => OnSwitchTimeout();
 
+        _saveTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _saveTimer.Tick += (_, _) => FlushSettingsSave();
+
         _hw.Start();
+        StartFramePipeline();
         DispatcherQueue.TryEnqueue(Bootstrap);
     }
 
@@ -212,9 +225,41 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _ = ConfirmAndExitAsync();
     }
 
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+            ClearAllMotionInputs();
+    }
+
+    private void ClearAllMotionInputs()
+    {
+        _heldKeys.Clear();
+        _joystickVec = (0, 0);
+        _canvasDragVec = (0, 0);
+        _hw.StopMotion();
+        if (_wifi.IsConnected)
+            _wifi.SetJoystickNormalized(0, 0);
+    }
+
+    private void SaveSettingsDebounced()
+    {
+        _settingsDirty = true;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+    }
+
+    private void FlushSettingsSave()
+    {
+        _saveTimer.Stop();
+        if (!_settingsDirty || _skipSaveOnExit) return;
+        _settingsDirty = false;
+        _settings.Save();
+    }
+
     private async Task ConfirmAndExitAsync()
     {
         if (_closeDialogOpen || _confirmedExit) return;
+        ClearAllMotionInputs();
         if (Content.XamlRoot == null)
         {
             _confirmedExit = true;
@@ -242,7 +287,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
                 DefaultButton = ContentDialogButton.Close,
                 RequestedTheme = ElementTheme.Dark,
             };
-            var res = await dlg.ShowAsync();
+            var res = await DialogHelper.ShowSafeAsync(dlg, replaceExisting: true);
             if (res == ContentDialogResult.Primary)
             {
                 _confirmedExit = true;
@@ -402,6 +447,11 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _hw.PoseUpdated += pose => DispatcherQueue.TryEnqueue(() => OnPoseUpdated(pose));
         _hw.AudioMeterUpdated += s => DispatcherQueue.TryEnqueue(() => AudioMeter.UpdateLevels(s.Left, s.Right, s.Muted));
         _hw.DeviceLost += msg => DispatcherQueue.TryEnqueue(() => OnDeviceLost(msg));
+        _hw.AudioDeviceLost += msg => DispatcherQueue.TryEnqueue(() =>
+        {
+            _audioConnected = false;
+            SetStatus($"音频设备已断开：{msg}", true);
+        });
 
         _capture.FirstFrameReady += (w, h, c) => DispatcherQueue.TryEnqueue(() => OnFirstFrameReady(w, h, c));
         _capture.Retrying += (att, max, err) => DispatcherQueue.TryEnqueue(() => OnCaptureRetrying(att, max, err));
@@ -409,6 +459,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _capture.ErrorOccurred += err => DispatcherQueue.TryEnqueue(() => OnCaptureError(err));
 
         _recorder.StateChanged += (rec, path) => DispatcherQueue.TryEnqueue(() => OnRecorderStateChanged(rec, path));
+        _recorder.WarningOccurred += msg => DispatcherQueue.TryEnqueue(() => SetStatus(msg, true));
         _recorder.ErrorOccurred += err => DispatcherQueue.TryEnqueue(() => SetStatus(err, true));
 
         BtnSnapshot.Clicked += TriggerSnapshotOrCancel;
@@ -466,25 +517,25 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         WireAxis(SlRoll, "roll");
         WireAxis(SlZoom, "zoom");
 
-        SlSpeed.ValueChanged += v => { _settings.GimbalSpeed = v; _settings.Save(); };
-        SlLutInt.ValueChanged += v => { _settings.Color.LutIntensity = v / 100.0; _settings.Save(); };
-        SlEv.ValueChanged += v => { _settings.Color.Ev = v / 10.0; _settings.Save(); };
-        SlBright.ValueChanged += v => { _settings.Color.Brightness = v; _settings.Save(); };
-        SlContrast.ValueChanged += v => { _settings.Color.Contrast = v; _settings.Save(); };
-        SlSat.ValueChanged += v => { _settings.Color.Saturation = v; _settings.Save(); };
-        SlGamma.ValueChanged += v => { _settings.Color.Gamma = v / 100.0; _settings.Save(); };
-        SlTemp.ValueChanged += v => { _settings.Color.Temperature = v; _settings.Save(); };
-        SlTint.ValueChanged += v => { _settings.Color.Tint = v; _settings.Save(); };
-        SlSharp.ValueChanged += v => { _settings.Color.Sharpness = v; _settings.Save(); };
-        SlZebra.ValueChanged += v => { _settings.Monitor.ZebraThreshold = v; _settings.Save(); };
+        SlSpeed.ValueChanged += v => { _settings.GimbalSpeed = v; SaveSettingsDebounced(); };
+        SlLutInt.ValueChanged += v => { _settings.Color.LutIntensity = v / 100.0; SaveSettingsDebounced(); };
+        SlEv.ValueChanged += v => { _settings.Color.Ev = v / 10.0; SaveSettingsDebounced(); };
+        SlBright.ValueChanged += v => { _settings.Color.Brightness = v; SaveSettingsDebounced(); };
+        SlContrast.ValueChanged += v => { _settings.Color.Contrast = v; SaveSettingsDebounced(); };
+        SlSat.ValueChanged += v => { _settings.Color.Saturation = v; SaveSettingsDebounced(); };
+        SlGamma.ValueChanged += v => { _settings.Color.Gamma = v / 100.0; SaveSettingsDebounced(); };
+        SlTemp.ValueChanged += v => { _settings.Color.Temperature = v; SaveSettingsDebounced(); };
+        SlTint.ValueChanged += v => { _settings.Color.Tint = v; SaveSettingsDebounced(); };
+        SlSharp.ValueChanged += v => { _settings.Color.Sharpness = v; SaveSettingsDebounced(); };
+        SlZebra.ValueChanged += v => { _settings.Monitor.ZebraThreshold = v; SaveSettingsDebounced(); };
 
-        SlTargetY.ValueChanged += v => { _settings.Tracking.TargetY = v / 100.0; _settings.Save(); };
-        SlHeadroom.ValueChanged += v => { _settings.Tracking.Headroom = v / 100.0; _settings.Save(); };
-        SlTrackSens.ValueChanged += v => { _settings.Tracking.Sensitivity = v / 100.0; _settings.Save(); };
-        SlTrackDz.ValueChanged += v => { _settings.Tracking.Deadzone = v / 100.0; _settings.Save(); };
+        SlTargetY.ValueChanged += v => { _settings.Tracking.TargetY = v / 100.0; SaveSettingsDebounced(); };
+        SlHeadroom.ValueChanged += v => { _settings.Tracking.Headroom = v / 100.0; SaveSettingsDebounced(); };
+        SlTrackSens.ValueChanged += v => { _settings.Tracking.Sensitivity = v / 100.0; SaveSettingsDebounced(); };
+        SlTrackDz.ValueChanged += v => { _settings.Tracking.Deadzone = v / 100.0; SaveSettingsDebounced(); };
 
         SlAudioVol.ValueChanged += v => _hw.SetAudioVolume(v / 100f);
-        SlBitrate.ValueChanged += v => { _settings.Recording.VideoBitrateMbps = v; _settings.Save(); };
+        SlBitrate.ValueChanged += v => { _settings.Recording.VideoBitrateMbps = v; SaveSettingsDebounced(); };
 
         Closed += OnWindowClosed;
     }
@@ -886,21 +937,37 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _suppressUiEvents = true;
         AudioCombo.Items.Clear();
         int choose = 0;
+        bool hasExplicitOrDji = false;
         for (int i = 0; i < _audioDevices.Count; i++)
         {
             var a = _audioDevices[i];
             AudioCombo.Items.Add(new ComboBoxItem { Content = a.Name, Tag = a.Id });
             if (a.IsDjiAudio || (!string.IsNullOrEmpty(_settings.PreferredAudioDevice) && a.Name.Contains(_settings.PreferredAudioDevice, StringComparison.OrdinalIgnoreCase)))
+            {
                 choose = i;
+                hasExplicitOrDji = true;
+            }
         }
         if (_audioDevices.Count > 0)
         {
             AudioCombo.SelectedIndex = choose;
             var picked = _audioDevices[choose];
             _currentAudioName = picked.Name;
-            ConnectAudioAsync(picked.Id);
+            _selectedAudioId = picked.Id;
+            // Only activate mic on startup when a DJI mic or explicit user preference matches (avoid lighting the OS mic icon unprompted).
+            if (hasExplicitOrDji && !_audioAutoConnectDone)
+            {
+                _audioAutoConnectDone = true;
+                ConnectAudioAsync(picked.Id);
+            }
         }
         _suppressUiEvents = false;
+    }
+
+    private void EnsureAudioConnectedIfNeeded()
+    {
+        if (!_audioConnected && !string.IsNullOrEmpty(_selectedAudioId))
+            ConnectAudioAsync(_selectedAudioId);
     }
 
     private void ConnectAudioAsync(string id)
@@ -911,6 +978,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
             if (!r.Ok) return;
             DispatcherQueue.TryEnqueue(() =>
             {
+                _audioConnected = true;
                 _currentAudioName = r.Name;
                 SlAudioVol.SetValueSilent((int)Math.Round(r.Volume * 100));
                 SyncMuteButtons(r.Muted);
@@ -933,6 +1001,9 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _countdownTimer.Stop();
         _flashTimer.Stop();
         _switchWatchdog.Stop();
+        _saveTimer.Stop();
+        ClearAllMotionInputs();
+        StopFramePipeline();
         _albumWin?.Close();
         _pip?.Close();
         _recorder.Dispose();
@@ -941,9 +1012,18 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
         _wifi.Dispose();
         _capture.Dispose();
         _hw.Dispose();
-        _tracker.Dispose();
+        lock (_trackerLock) { _tracker.Dispose(); }
         _scopes.Dispose();
-        _lastRawFrame?.Dispose();
-        _settings.Save();
+        _color.Dispose();
+        lock (_rawFrameLock)
+        {
+            _lastRawFrame?.Dispose();
+            _lastRawFrame = null;
+        }
+        if (!_skipSaveOnExit)
+        {
+            _settingsDirty = false;
+            _settings.Save();
+        }
     }
 }

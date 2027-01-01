@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using OsmoMimo.Core.Localization;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -19,6 +20,7 @@ public sealed class VirtualJoystickControl : Canvas
 
     private readonly Ellipse _puck;
     private readonly Line _vecLine;
+    private readonly TextBlock _lblUp, _lblDown, _lblLeft, _lblRight;
     private bool _dragging;
     private uint _pointerId;
     private bool _isEnabled = true;
@@ -61,15 +63,16 @@ public sealed class VirtualJoystickControl : Canvas
         Children.Add(new Line { X1 = cx - MaxRadius - 8, Y1 = cy, X2 = cx + MaxRadius + 8, Y2 = cy, Stroke = crossColor, StrokeThickness = 1 });
         Children.Add(new Line { X1 = cx, Y1 = cy - MaxRadius - 8, X2 = cx, Y2 = cy + MaxRadius + 8, Stroke = crossColor, StrokeThickness = 1 });
 
-        void Label(string txt, double x, double y)
+        TextBlock Label(string txt, double x, double y)
         {
             var tb = new TextBlock { Text = txt, FontSize = 10, Foreground = new SolidColorBrush(Color.FromArgb(255, 128, 140, 162)) };
             SetLeft(tb, x); SetTop(tb, y); Children.Add(tb);
+            return tb;
         }
-        Label("上", cx - 5, 7);
-        Label("下", cx - 5, PadSize - 21);
-        Label("左", 8, cy - 8);
-        Label("右", PadSize - 20, cy - 8);
+        _lblUp = Label(Loc.T("joy_up"), cx - 5, 7);
+        _lblDown = Label(Loc.T("joy_down"), cx - 5, PadSize - 21);
+        _lblLeft = Label(Loc.T("joy_left"), 8, cy - 8);
+        _lblRight = Label(Loc.T("joy_right"), PadSize - 20, cy - 8);
 
         _vecLine = new Line
         {
@@ -93,6 +96,14 @@ public sealed class VirtualJoystickControl : Canvas
         PointerMoved += OnPointerMoved;
         PointerReleased += OnPointerReleased;
         PointerCaptureLost += OnPointerReleased;
+    }
+
+    public void RefreshLocalization()
+    {
+        _lblUp.Text = Loc.T("joy_up");
+        _lblDown.Text = Loc.T("joy_down");
+        _lblLeft.Text = Loc.T("joy_left");
+        _lblRight.Text = Loc.T("joy_right");
     }
 
     private void SetPuckPos(double px, double py)

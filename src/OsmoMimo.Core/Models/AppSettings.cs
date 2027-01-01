@@ -292,29 +292,31 @@ public sealed class AppSettings
 
     public static string ResolveConfigFile()
     {
-        // 1. Dev / portable repo mode: walk upwards from app base directory to find project root config/settings.json
+        // 1. Portable mode: config/settings.json directly alongside the executable
+        var portable = Path.Combine(AppContext.BaseDirectory, "config", "settings.json");
+        if (File.Exists(portable))
+            return portable;
+
+        // 2. Dev repo mode: walk upwards from app base directory strictly looking for OsmoMimo.sln
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (int i = 0; i < 8 && dir != null; i++)
         {
-            var candidate = Path.Combine(dir.FullName, "config", "settings.json");
-            if (File.Exists(candidate))
-                return candidate;
             if (File.Exists(Path.Combine(dir.FullName, "OsmoMimo.sln")))
-                return candidate;
+                return Path.Combine(dir.FullName, "config", "settings.json");
             dir = dir.Parent;
         }
-        // 2. Installed mode (e.g. C:\Program Files\DJI Pocket For Desktop\): store writable config in %LocalAppData%
+        // 3. Installed mode (e.g. C:\Program Files\DJI Pocket For Desktop\): store writable config in %LocalAppData%
         var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (!string.IsNullOrWhiteSpace(localData))
             return Path.Combine(localData, "DJI Pocket For Desktop", "config", "settings.json");
-        return Path.Combine(AppContext.BaseDirectory, "config", "settings.json");
+        return portable;
     }
 
     public static AppSettings Load()
     {
+        var path = ResolveConfigFile();
         try
         {
-            var path = ResolveConfigFile();
             if (File.Exists(path))
             {
                 var text = File.ReadAllText(path, System.Text.Encoding.UTF8);
@@ -325,13 +327,23 @@ public sealed class AppSettings
                     loaded.Monitor ??= new MonitorSettings();
                     loaded.Tracking ??= new TrackingSettings();
                     loaded.Recording ??= new RecordingSettings();
+                    loaded.ExpandedCards ??= new Dictionary<string, bool>();
                     if (loaded.Presets == null || loaded.Presets.Count == 0)
                         loaded.Presets = new AppSettings().Presets;
                     return loaded;
                 }
             }
         }
-        catch { }
+        catch
+        {
+            // Preserve corrupted config file for recovery instead of silently overwriting it on next save.
+            try
+            {
+                if (File.Exists(path))
+                    File.Copy(path, path + ".bak", overwrite: true);
+            }
+            catch { }
+        }
         return new AppSettings();
     }
 

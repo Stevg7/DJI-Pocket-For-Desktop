@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.3.0",
+    [string]$Version = "",
     [string]$CertThumbprint = "",
     [string]$PfxPath = "",
     [string]$PfxPassword = "",
@@ -10,6 +10,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$csproj = Get-Content (Join-Path $Root "src\OsmoMimo.WinUI\OsmoMimo.WinUI.csproj") -Raw -Encoding UTF8
+    $Version = ($csproj.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1).Trim()
+    if ([string]::IsNullOrWhiteSpace($Version)) { throw "Failed to read <Version> from OsmoMimo.WinUI.csproj" }
+    Write-Host "Resolved version from csproj: $Version" -ForegroundColor Cyan
+}
 $Dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
 if (-not (Test-Path $Dotnet)) { $Dotnet = "dotnet" }
 $Wix = "$env:USERPROFILE\.dotnet\tools\wix.exe"

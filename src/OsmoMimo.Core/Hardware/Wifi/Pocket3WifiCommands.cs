@@ -62,6 +62,8 @@ public sealed class Pocket3WifiTelemetry
     public string? AudioChannelMode { get; set; } // mono | stereo (02/8E 0x0020)
     public bool? ProductShowcaseEnabled { get; set; } // 02/8E 0x003B
     public string? RawShutterParamHex { get; set; }   // 00/99 shutter_param raw hex
+    public string? EffectiveShutter { get; set; }     // decoded from cam_expo_param[20..23]
+    public int? EffectiveShutterOptionIndex { get; set; } // index in Pocket3WifiCommands.ShutterOptions
     public string? VideoResolution { get; set; }
     public byte? VideoResolutionCode { get; set; }
     public string? VideoFrameRate { get; set; }
@@ -511,6 +513,12 @@ public static class Pocket3WifiCommands
                 t.ExposureMode = v[7] switch { 0x01 => "AUTO", 0x04 => "MANUAL", _ => $"0x{v[7]:X2}" };
                 if (v[6] is >= 0x07 and <= 0x19) t.EvThirdStops = v[6] - 0x10;
                 t.EffectiveIso = BinaryPrimitives.ReadUInt32LittleEndian(v.AsSpan(16, 4));
+                if (v.Length >= 24)
+                {
+                    var (shutterLbl, shutterIdx) = DecodeShutterField(v.AsSpan(20, 4));
+                    t.EffectiveShutter = shutterLbl;
+                    t.EffectiveShutterOptionIndex = shutterIdx;
+                }
                 break;
             case "cam_lens_state" when v.Length >= 1:
                 t.FocusMode = v[0] switch { 0xB1 => "AF-S", 0xB2 => "AF-C", _ => $"0x{v[0]:X2}" };
@@ -600,4 +608,64 @@ public static class Pocket3WifiCommands
         null => "--",
         _ => $"0x{code.Value:X2}",
     };
+
+    /// <summary>Decodes Pocket 3 cam_expo_param[20..23] (matches 02/28 Payload[1..4]).</summary>
+    public static (string? Label, int? OptionIndex) DecodeShutterField(ReadOnlySpan<byte> field4)
+    {
+        if (field4.Length < 4) return (null, null);
+        ushort raw = BinaryPrimitives.ReadUInt16LittleEndian(field4.Slice(0, 2));
+        ushort sub = BinaryPrimitives.ReadUInt16LittleEndian(field4.Slice(2, 2));
+        if (raw == 0 && sub == 0) return (null, null);
+
+        for (int i = 0; i < ShutterOptions.Length; i++)
+        {
+            var pl = ShutterOptions[i].Payload;
+            if (pl.Length >= 5
+                && pl[1] == field4[0] && pl[2] == field4[1]
+                && pl[3] == field4[2] && pl[4] == field4[3])
+            {
+                return (ShutterOptions[i].Label, i);
+            }
+        }
+
+        if ((raw & 0x8000) != 0)
+        {
+            int denom = raw & 0x7FFF;
+            if (denom <= 0) return (null, null);
+            return (sub == 0 ? $"1/{denom}" : $"1/{denom}.{sub}", null);
+        }
+        return (sub == 0 ? $"{raw}\"" : $"{raw}.{sub}\"", null);
+    }
+
+    public static string FormatDumlError(byte code) => code switch
+    {
+        0x00 => "OK",
+        0xDF => "当前模式或状态不支持此操作 (0xDF)",
+        0xE0 => "相机暂不支持或处于回放/冲突状态 (0xE0)",
+        0xE1 => "指令参数长度错误 (0xE1)",
+        0xE3 => "当前状态下被相机拒绝 (0xE3)",
+        0xE4 => "无效参数或当前模式不允许 (0xE4)",
+        _ => $"相机返回错误 (0x{code:X2})",
+    };
+
+    public static List<(string Label, byte Code)> GetFallbackVideoResolutions(byte? modeCode)
+    {
+        if (modeCode is 0x00 or 0x28) // Slow motion / Low light: 16:9 1080p / 2.7K / 4K
+            return VideoResolutionOptions.Where(o => o.Code is 0x0A or 0x2D or 0x10).ToList();
+        return VideoResolutionOptions.ToList();
+    }
+
+    public static List<(string Label, byte Code)> GetFallbackVideoFps(byte resCode, byte? modeCode)
+    {
+        if (modeCode == 0x00)
+        {
+            byte[] slowCodes = resCode == 0x0A ? new byte[] { 0x07, 0x08 } : new byte[] { 0x07 };
+            return slowCodes.Select(c => (VideoFrameRateName(c), c)).ToList();
+        }
+        if (modeCode == 0x28)
+        {
+            return VideoFrameRateOptions.Where(o => o.Code is 0x01 or 0x02 or 0x03).ToList();
+        }
+        return VideoFrameRateOptions.Where(o => o.Code <= 0x06).ToList();
+    }
 }

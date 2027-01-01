@@ -265,7 +265,7 @@ public static class AboutDialog
         };
         dlgRef = dlg;
 
-        await dlg.ShowAsync();
+        await DialogHelper.ShowSafeAsync(dlg);
         if (openChangelogAfterClose)
             await ChangelogDialog.ShowAsync(xamlRoot);
     }

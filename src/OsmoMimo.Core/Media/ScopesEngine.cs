@@ -123,11 +123,16 @@ public sealed class ScopesEngine : IDisposable
         {
             using var gx = new Mat();
             using var gy = new Mat();
+            using var ax = new Mat();
+            using var ay = new Mat();
             using var mag = new Mat();
             using var edges = new Mat();
-            Cv2.Sobel(gray, gx, MatType.CV_8U, 1, 0, 3);
-            Cv2.Sobel(gray, gy, MatType.CV_8U, 0, 1, 3);
-            Cv2.Add(gx, gy, mag);
+            // Use signed 16-bit Sobel + ConvertScaleAbs so both bright->dark and dark->bright edges are kept.
+            Cv2.Sobel(gray, gx, MatType.CV_16S, 1, 0, 3);
+            Cv2.Sobel(gray, gy, MatType.CV_16S, 0, 1, 3);
+            Cv2.ConvertScaleAbs(gx, ax);
+            Cv2.ConvertScaleAbs(gy, ay);
+            Cv2.Add(ax, ay, mag);
             Cv2.Threshold(mag, edges, Math.Max(12, m.PeakingThreshold), 255, ThresholdTypes.Binary);
             if (Cv2.CountNonZero(edges) > 0)
             {

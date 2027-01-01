@@ -68,6 +68,6 @@ public static class ChangelogDialog
             RequestedTheme = ElementTheme.Dark,
         };
         dlg.Resources["ContentDialogMaxWidth"] = 780d;
-        await dlg.ShowAsync();
+        await DialogHelper.ShowSafeAsync(dlg);
     }
 }

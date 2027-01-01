@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
 using OpenCvSharp;
+using OsmoMimo.Core.Media;
 using OsmoMimo.Core.Models;
 
 namespace OsmoMimo.Core.Hardware.Wifi;
@@ -27,6 +28,9 @@ public sealed class Pocket3WifiMediaStream : IDisposable
     private int _expectedLen;
     private int _partialSize;
     private long _partialStartedTs;
+    private ushort _lastMediaSeq;
+    private bool _hasLastMediaSeq;
+    private int _seqGapDrops;
 
     private string? _ffmpegPath;
     private Process? _ffmpeg;
@@ -63,25 +67,27 @@ public sealed class Pocket3WifiMediaStream : IDisposable
     public int MalformedPackets => Volatile.Read(ref _malformedPackets);
     public int DroppedPartial => Volatile.Read(ref _droppedPartial);
     public int JoinedMid => Volatile.Read(ref _joinedMid);
+    public int SeqGapDrops => Volatile.Read(ref _seqGapDrops);
     public long BytesWritten => Interlocked.Read(ref _bytesWritten);
     public double BitrateMbps => Volatile.Read(ref _bitrateMbps);
     public int CurrentWidth => Volatile.Read(ref _currentWidth);
     public int CurrentHeight => Volatile.Read(ref _currentHeight);
     public int DecodedFrames => Volatile.Read(ref _decodedFrames);
+    public bool IsFfmpegAvailable => FfmpegLocator.IsAvailable();
 
     public Pocket3WifiMediaStream(Action<string> log)
     {
         _log = log;
     }
 
-    public void Start(string? logDir = null)
+    public bool Start(string? logDir = null)
     {
         Stop();
-        var ffmpeg = FindFfmpeg();
+        var ffmpeg = FfmpegLocator.Find();
         if (ffmpeg == null)
         {
             _log("Wi-Fi 图传提示：未找到 ffmpeg.exe，仅启用指令与遥测（无实时预览画面）");
-            return;
+            return false;
         }
         _ffmpegPath = ffmpeg;
         ResetAssembler();
@@ -94,6 +100,8 @@ public sealed class Pocket3WifiMediaStream : IDisposable
         _malformedPackets = 0;
         _droppedPartial = 0;
         _joinedMid = 0;
+        _seqGapDrops = 0;
+        _hasLastMediaSeq = false;
         _bytesWritten = 0;
         _bpsWindowBytes = 0;
         _bpsWindowTs = Stopwatch.GetTimestamp();
@@ -110,9 +118,10 @@ public sealed class Pocket3WifiMediaStream : IDisposable
         if (!SpawnDecoder(ffmpeg, out _))
         {
             _running = false;
-            return;
+            return false;
         }
         _log("Wi-Fi H.264 解码器已启动 (ffmpeg yuv4mpegpipe, 动态横竖屏自适应)");
+        return true;
     }
 
     private bool SpawnDecoder(string ffmpegPath, out Process? oldProc)
@@ -204,6 +213,7 @@ public sealed class Pocket3WifiMediaStream : IDisposable
             Interlocked.Increment(ref _malformedPackets);
             return;
         }
+        ushort pktSeq = BinaryPrimitives.ReadUInt16LittleEndian(datagram.AsSpan(4, 2));
 
         long nowTs = Stopwatch.GetTimestamp();
         if (_partial != null && (nowTs - _partialStartedTs) * (1_000_000_000.0 / Stopwatch.Frequency) > MaxPartialAgeTicks)
@@ -241,6 +251,8 @@ public sealed class Pocket3WifiMediaStream : IDisposable
             _partial = new byte[_expectedLen];
             _partialSize = 0;
             _partialStartedTs = nowTs;
+            _lastMediaSeq = pktSeq;
+            _hasLastMediaSeq = true;
             AppendFragment(datagram, MediaFragmentOffset + FirstFragmentHeaderSize);
         }
         else
@@ -250,6 +262,22 @@ public sealed class Pocket3WifiMediaStream : IDisposable
                 Interlocked.Increment(ref _joinedMid);
                 return;
             }
+            // Pocket 3 UDP media packet sequence advances by +8 per datagram; drop partial on gap to avoid splicing frames.
+            if (_hasLastMediaSeq)
+            {
+                if (pktSeq == _lastMediaSeq)
+                    return; // duplicate datagram
+                ushort expectedSeq = unchecked((ushort)(_lastMediaSeq + 8));
+                if (pktSeq != expectedSeq)
+                {
+                    Interlocked.Increment(ref _seqGapDrops);
+                    Interlocked.Increment(ref _droppedPartial);
+                    ResetAssembler();
+                    return;
+                }
+            }
+            _lastMediaSeq = pktSeq;
+            _hasLastMediaSeq = true;
             AppendFragment(datagram, MediaFragmentOffset);
         }
 
@@ -304,29 +332,41 @@ public sealed class Pocket3WifiMediaStream : IDisposable
         _partial = null;
         _expectedLen = 0;
         _partialSize = 0;
+        _hasLastMediaSeq = false;
     }
 
     private void WriteAccessUnit(byte[] h264)
     {
         if (!_running) return;
-        bool hasSps = TryParseSpsDimensions(h264, out int spsW, out int spsH);
+        bool hasValidDims = TryParseSpsDimensions(h264, out int spsW, out int spsH);
+        bool hasSps = hasValidDims || ContainsSpsNal(h264);
         if (!_seenSps)
         {
             if (!hasSps) return;
             _seenSps = true;
-            _streamWidth = spsW;
-            _streamHeight = spsH;
-            _log($"Wi-Fi H.264 收到首个 SPS/IDR 关键帧 ({h264.Length} B, {spsW}×{spsH})");
+            _streamWidth = hasValidDims ? spsW : 0;
+            _streamHeight = hasValidDims ? spsH : 0;
+            _log(hasValidDims
+                ? $"Wi-Fi H.264 收到首个 SPS/IDR 关键帧 ({h264.Length} B, {spsW}×{spsH})"
+                : $"Wi-Fi H.264 收到首个 SPS/IDR 关键帧 ({h264.Length} B, 分辨率待解码)");
         }
-        else if (hasSps && spsW > 0 && spsH > 0 && (spsW != _streamWidth || spsH != _streamHeight) && _ffmpegPath != null)
+        else if (hasValidDims && spsW > 0 && spsH > 0)
         {
-            // ffmpeg yuv4mpegpipe locks output dimensions at the initial YUV4MPEG2 header and stretches
-            // subsequent frames if orientation changes (e.g. 720x1280 <-> 1280x720). Respawn cleanly on SPS.
-            _log($"Wi-Fi 图传分辨率切换 {_streamWidth}×{_streamHeight} -> {spsW}×{spsH}，无缝重建解码器");
-            _streamWidth = spsW;
-            _streamHeight = spsH;
-            if (SpawnDecoder(_ffmpegPath, out var oldProc))
-                DisposeProcessAsync(oldProc);
+            if (_streamWidth == 0 || _streamHeight == 0)
+            {
+                _streamWidth = spsW;
+                _streamHeight = spsH;
+            }
+            else if ((spsW != _streamWidth || spsH != _streamHeight) && _ffmpegPath != null)
+            {
+                // ffmpeg yuv4mpegpipe locks output dimensions at the initial YUV4MPEG2 header and stretches
+                // subsequent frames if orientation changes (e.g. 720x1280 <-> 1280x720). Respawn cleanly on SPS.
+                _log($"Wi-Fi 图传分辨率切换 {_streamWidth}×{_streamHeight} -> {spsW}×{spsH}，无缝重建解码器");
+                _streamWidth = spsW;
+                _streamHeight = spsH;
+                if (SpawnDecoder(_ffmpegPath, out var oldProc))
+                    DisposeProcessAsync(oldProc);
+            }
         }
 
         Stream? stdin;
@@ -356,6 +396,20 @@ public sealed class Pocket3WifiMediaStream : IDisposable
         {
             if (_running) _log($"Wi-Fi ffmpeg stdin 写入失败: {ex.Message}");
         }
+    }
+
+    public static bool ContainsSpsNal(byte[] data)
+    {
+        for (int i = 0; i + 4 < data.Length; i++)
+        {
+            if (data[i] != 0 || data[i + 1] != 0) continue;
+            int nalOff = -1;
+            if (data[i + 2] == 1) nalOff = i + 3;
+            else if (i + 5 < data.Length && data[i + 2] == 0 && data[i + 3] == 1) nalOff = i + 4;
+            if (nalOff >= 0 && nalOff < data.Length && (data[nalOff] & 0x1F) == 7)
+                return true;
+        }
+        return false;
     }
 
     public static bool TryParseSpsDimensions(byte[] data, out int width, out int height)
@@ -399,8 +453,9 @@ public sealed class Pocket3WifiMediaStream : IDisposable
 
             if (TryDecodeSpsRbsp(rbsp.AsSpan(0, rLen), out width, out height))
                 return true;
-            // Fallback: SPS NAL was present even if unusual profile couldn't be parsed
-            return true;
+            width = 0;
+            height = 0;
+            return false;
         }
         return false;
     }
@@ -637,38 +692,6 @@ public sealed class Pocket3WifiMediaStream : IDisposable
             read += n;
         }
         return true;
-    }
-
-    private static string? FindFfmpeg()
-    {
-        var bundled = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
-        if (File.Exists(bundled)) return bundled;
-
-        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-        foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
-            if (File.Exists(candidate)) return candidate;
-        }
-
-        var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (!string.IsNullOrWhiteSpace(localData))
-        {
-            var wingetLink = Path.Combine(localData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
-            if (File.Exists(wingetLink)) return wingetLink;
-
-            var wingetPkgs = Path.Combine(localData, "Microsoft", "WinGet", "Packages");
-            if (Directory.Exists(wingetPkgs))
-            {
-                try
-                {
-                    var found = Directory.EnumerateFiles(wingetPkgs, "ffmpeg.exe", SearchOption.AllDirectories).FirstOrDefault();
-                    if (!string.IsNullOrEmpty(found)) return found;
-                }
-                catch { }
-            }
-        }
-        return null;
     }
 
     public void Stop()

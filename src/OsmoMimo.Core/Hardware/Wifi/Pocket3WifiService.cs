@@ -25,19 +25,27 @@ public sealed class Pocket3WifiService : IDisposable
     public event Action<string>? LogAdded;
     public event Action<bool>? ConnectionChanged;
     public event Action<FrameStats>? VideoStatsUpdated;
+    public event Action<Pocket3WifiCommand, byte[]>? CommandReplied;
 
     private readonly Pocket3WifiMediaStream _media;
     private readonly ConcurrentQueue<Pocket3WifiCommand> _cmdQueue = new();
     private readonly ConcurrentQueue<AlbumJob> _albumJobs = new();
+    private readonly Dictionary<ushort, (Pocket3WifiCommand Cmd, long Ts)> _pendingReplies = new();
     private readonly List<string> _recentLogs = new();
     private readonly object _logLock = new();
     private readonly object _stateLock = new();
+    private readonly object _lifecycleLock = new();
+    private CancellationTokenSource? _connectCts;
     private readonly Pocket3WifiTelemetry _state = new();
     private readonly Dictionary<string, byte[]> _lastPropBytes = new();
     private readonly Dictionary<ushort, int> _inboundDumlCounts = new();
     private readonly ConcurrentDictionary<ushort, byte> _watchedReplyKeys = new();
     private readonly int[] _inboundPktCounts = new int[256];
     private int _inboundDatagrams5s;
+    private int _linkLostTriggered;
+    private const double LinkLossTimeoutSec = 8.0;
+    private const double InitialInboundTimeoutSec = 15.0;
+    private const int MaxLogFiles = 30;
 
     private sealed class AlbumJob
     {
@@ -84,6 +92,7 @@ public sealed class Pocket3WifiService : IDisposable
     private bool _seenType3;
     private uint _propTxId = 0x0000_C900;
     private long _lastHbReplyTs;
+    private long _lastInboundTs;
     private long _lastTrackBoxTs;
     private int _loggedTrackBoxCount;
     private int _loggedSendErrCount;
@@ -105,6 +114,7 @@ public sealed class Pocket3WifiService : IDisposable
     public bool IsConnected => _connected;
     public bool IsConnecting => _connecting;
     public bool IsInAlbumMode => _albumMode;
+    public bool IsLiveViewDecoderAvailable => _media.IsFfmpegAvailable;
     public string CameraIp => _cameraIp;
     public string LogFilePath => _logFilePath;
 
@@ -127,194 +137,228 @@ public sealed class Pocket3WifiService : IDisposable
     public bool TryAcquireLatestFrame(ref long lastSeq, out Mat? mat) =>
         _media.TryAcquireLatestFrame(ref lastSeq, out mat);
 
-    public async Task<bool> ConnectAsync(string ip = DefaultCameraIp, string pin = "osmo", bool enableLiveView = true)
+    public async Task<bool> ConnectAsync(string ip = DefaultCameraIp, string pin = "osmo", bool enableLiveView = true, CancellationToken externalCt = default)
     {
         if (_connecting) return false;
         _connecting = true;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
+        lock (_lifecycleLock)
+        {
+            _connectCts?.Cancel();
+            _connectCts?.Dispose();
+            _connectCts = cts;
+        }
         try
         {
-            return await Task.Run(() => ConnectCore(ip.Trim(), string.IsNullOrWhiteSpace(pin) ? "osmo" : pin.Trim(), enableLiveView));
+            return await Task.Run(() => ConnectCore(ip.Trim(), string.IsNullOrWhiteSpace(pin) ? "osmo" : pin.Trim(), enableLiveView, cts.Token));
         }
         finally
         {
+            lock (_lifecycleLock)
+            {
+                if (ReferenceEquals(_connectCts, cts)) _connectCts = null;
+            }
+            cts.Dispose();
             _connecting = false;
         }
     }
 
-    private bool ConnectCore(string ip, string pin, bool enableLiveView)
+    private bool ConnectCore(string ip, string pin, bool enableLiveView, CancellationToken ct)
     {
-        DisconnectCore();
-        _cameraIp = ip;
-        _liveViewEnabled = enableLiveView;
-        _albumMode = false;
-        _collectingManifest = false;
-        _manifestPayloads = null;
-        _last020CReply = -1;
-        OpenLogFile();
-        Log($"=== Pocket Wi-Fi 连接测试开始 ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
-        Log($"自检向量: {DumlCodec.RunSelfTest()}");
-        Log($"目标: {ip} (TCP/{TcpPokePort} + UDP/{UdpPort}), liveView={enableLiveView}");
-
-        UpdateState(s =>
+        lock (_lifecycleLock)
         {
-            s.Connected = false;
-            s.Endpoint = $"{ip}:{UdpPort}";
-            s.StatusMessage = "正在 TCP/7001 握手…";
-            s.LogFilePath = _logFilePath;
-        });
+            if (ct.IsCancellationRequested) return false;
+            DisconnectCoreLocked(fast: true);
+            if (ct.IsCancellationRequested) return false;
 
-        // 1. TCP/7001 pairing poke
-        try
-        {
-            using var tcp = new TcpClient();
-            var connTask = tcp.ConnectAsync(ip, TcpPokePort);
-            if (!connTask.Wait(1500))
+            _cameraIp = ip;
+            _liveViewEnabled = enableLiveView;
+            _albumMode = false;
+            _collectingManifest = false;
+            _manifestPayloads = null;
+            _last020CReply = -1;
+            _linkLostTriggered = 0;
+            _pendingReplies.Clear();
+            OpenLogFile();
+            Log($"=== Pocket Wi-Fi 连接测试开始 ({DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
+            Log($"自检向量: {DumlCodec.RunSelfTest()}");
+            Log($"目标: {ip} (TCP/{TcpPokePort} + UDP/{UdpPort}), liveView={enableLiveView}");
+
+            UpdateState(s =>
             {
-                // Observe SocketException (995) when Dispose aborts the pending connect
-                _ = connTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-                throw new TimeoutException("TCP/7001 连接超时（请确认电脑已连接到 Pocket Wi-Fi 热点）");
+                s.Connected = false;
+                s.Endpoint = $"{ip}:{UdpPort}";
+                s.StatusMessage = "正在 TCP/7001 握手…";
+                s.LogFilePath = _logFilePath;
+            });
+
+            // 1. TCP/7001 pairing poke
+            try
+            {
+                using var tcp = new TcpClient();
+                var connTask = tcp.ConnectAsync(ip, TcpPokePort);
+                if (!connTask.Wait(1500, ct))
+                {
+                    // Observe SocketException (995) when Dispose aborts the pending connect
+                    _ = connTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                    throw new TimeoutException("TCP/7001 连接超时（请确认电脑已连接到 Pocket Wi-Fi 热点）");
+                }
+                var ns = tcp.GetStream();
+                var pairFrame = DjiPayloads.BuildSetPairingPinFrame(pin);
+                ns.Write(pairFrame, 0, pairFrame.Length);
+                ns.Flush();
+                Log($"TCP/7001 已发送配对包 ({pairFrame.Length} B, pinLen={pin.Length})");
+                if (ct.WaitHandle.WaitOne(400)) { Fail("连接已取消"); return false; }
             }
-            var ns = tcp.GetStream();
-            var pairFrame = DjiPayloads.BuildSetPairingPinFrame(pin);
-            ns.Write(pairFrame, 0, pairFrame.Length);
-            ns.Flush();
-            Log($"TCP/7001 已发送配对包 ({pairFrame.Length} B, pinLen={pin.Length})");
-            Thread.Sleep(400);
-        }
-        catch (Exception ex)
-        {
-            Log($"TCP/7001 提示/失败（继续尝试 UDP/9004）: {ex.Message}");
-        }
+            catch (OperationCanceledException)
+            {
+                Fail("连接已取消");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (ct.IsCancellationRequested) { Fail("连接已取消"); return false; }
+                Log($"TCP/7001 提示/失败（继续尝试 UDP/9004）: {ex.Message}");
+            }
 
-        // 2. Open UDP/9004
-        try
-        {
-            _peer = new IPEndPoint(IPAddress.Parse(ip), UdpPort);
-            _udp = new UdpClient(0);
-            _udp.Client.ReceiveTimeout = 200;
-            _udp.Client.ReceiveBufferSize = 4 * 1024 * 1024;
-            // Prevent Windows WSAECONNRESET (10054) ICMP port-unreachable from disrupting UDP receive loop
-            try { _udp.Client.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
-        }
-        catch (Exception ex)
-        {
-            Fail($"UDP socket 初始化失败: {ex.Message}");
-            return false;
-        }
+            // 2. Open UDP/9004
+            try
+            {
+                _peer = new IPEndPoint(IPAddress.Parse(ip), UdpPort);
+                _udp = new UdpClient(0);
+                _udp.Client.ReceiveTimeout = 200;
+                _udp.Client.ReceiveBufferSize = 4 * 1024 * 1024;
+                // Prevent Windows WSAECONNRESET (10054) ICMP port-unreachable from disrupting UDP receive loop
+                try { _udp.Client.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null); } catch { }
+            }
+            catch (Exception ex)
+            {
+                Fail($"UDP socket 初始化失败: {ex.Message}");
+                return false;
+            }
 
-        _sessionId = (ushort)Random.Shared.Next(0x1000, 0xFFFE);
-        _baseSeq = (ushort)(Random.Shared.Next(0x1000, 0xF000) & 0xFFF8);
-        _camChannel = _baseSeq;
-        _udpSeq = 0;
-        _dumlSeq = 0xA000;
-        _cmdCounter = 0;
-        _rxType2Seq = _baseSeq;
-        _rxType3Seq = _baseSeq;
-        _peerAckedTxSeq = _baseSeq;
-        _lastTxSeq = _baseSeq;
-        _seenType2 = false;
-        _seenType3 = false;
-        _hasLastYaw = false;
-        _lastHbReplyTs = 0;
-        _lastTrackBoxTs = 0;
-        _loggedTrackBoxCount = 0;
-        _loggedSendErrCount = 0;
-        _logged0081Count = 0;
-        _lastPropBytes.Clear();
-        while (_cmdQueue.TryDequeue(out _)) { }
+            _sessionId = (ushort)Random.Shared.Next(0x1000, 0xFFFE);
+            _baseSeq = (ushort)(Random.Shared.Next(0x1000, 0xF000) & 0xFFF8);
+            _camChannel = _baseSeq;
+            _udpSeq = 0;
+            _dumlSeq = 0xA000;
+            _cmdCounter = 0;
+            _rxType2Seq = _baseSeq;
+            _rxType3Seq = _baseSeq;
+            _peerAckedTxSeq = _baseSeq;
+            _lastTxSeq = _baseSeq;
+            _seenType2 = false;
+            _seenType3 = false;
+            _hasLastYaw = false;
+            _lastHbReplyTs = 0;
+            _lastInboundTs = Stopwatch.GetTimestamp();
+            _lastTrackBoxTs = 0;
+            _loggedTrackBoxCount = 0;
+            _loggedSendErrCount = 0;
+            _logged0081Count = 0;
+            _lastPropBytes.Clear();
+            while (_cmdQueue.TryDequeue(out _)) { }
 
-        UpdateState(s => s.StatusMessage = "正在 UDP/9004 握手…");
+            UpdateState(s => s.StatusMessage = "正在 UDP/9004 握手…");
 
-        // 3. pktType 0x00 handshake
-        var hsPayload = DjiPayloads.BuildHandshakePayload(_baseSeq);
-        byte[]? hsReply = null;
-        for (int attempt = 1; attempt <= 20; attempt++)
-        {
-            SendRaw(0x00, hsPayload);
-            var rx = RecvAll(350);
-            hsReply = rx.FirstOrDefault(r => r.Length >= 8 && r[6] == 0x00);
-            if (hsReply != null) break;
-        }
-        if (hsReply == null)
-        {
-            Fail($"UDP/9004 握手无响应（检查防火墙或确认 Wi-Fi 已连接 Pocket 热点 {ip}）");
-            return false;
-        }
-        Log($"UDP/9004 握手成功! reply={Convert.ToHexString(hsReply)}");
+            // 3. pktType 0x00 handshake
+            var hsPayload = DjiPayloads.BuildHandshakePayload(_baseSeq);
+            byte[]? hsReply = null;
+            for (int attempt = 1; attempt <= 20; attempt++)
+            {
+                if (ct.IsCancellationRequested) { Fail("连接已取消"); return false; }
+                SendRaw(0x00, hsPayload);
+                var rx = RecvAll(350);
+                hsReply = rx.FirstOrDefault(r => r.Length >= 8 && r[6] == 0x00);
+                if (hsReply != null) break;
+            }
+            if (hsReply == null)
+            {
+                Fail($"UDP/9004 握手无响应（检查防火墙或确认 Wi-Fi 已连接 Pocket 热点 {ip}）");
+                return false;
+            }
+            Log($"UDP/9004 握手成功! reply={Convert.ToHexString(hsReply)}");
 
-        // 4. Drain + ACK × 5 then sync to camera channel
-        for (int i = 0; i < 5; i++)
-        {
-            RecvAll(350);
+            // 4. Drain + ACK × 5 then sync to camera channel
+            for (int i = 0; i < 5; i++)
+            {
+                if (ct.IsCancellationRequested) { Fail("连接已取消"); return false; }
+                RecvAll(350);
+                SendAck();
+            }
+            _udpSeq = (ushort)((_camChannel + 8) & 0xFFFF);
+            _lastTxSeq = _camChannel;
+            _peerAckedTxSeq = _camChannel;
+            Log($"通道同步完成: session=0x{_sessionId:X4} base=0x{_baseSeq:X4} camCh=0x{_camChannel:X4} nextTx=0x{_udpSeq:X4}");
+
+            // 5. Minimal registration sequence
+            SendDuml(0x00, 0x81, DjiPayloads.AppDeviceInfo, receiverType: 0x08, receiverId: 2, cmdType: 4);
+            RecvAll(350); SendAck();
+            Log("已发送 00/81 APP device-info");
+
+            SendDuml(0x00, 0x88, DjiPayloads.AppPresence, receiverType: 0x08, receiverId: 1, cmdType: 2);
+            RecvAll(350); SendAck();
+            Log("已发送 00/88 APP presence");
+
+            SendDuml(0x03, 0xDA, DjiPayloads.GimbalInit, receiverType: 0x03, receiverId: 0, cmdType: 2);
+            RecvAll(350); SendAck();
+            Log("已发送 03/DA gimbal init");
+
+            if (ct.IsCancellationRequested) { Fail("连接已取消"); return false; }
+
+            // 6. Readiness probe: 04/50 gimbal heartbeat
+            SendDuml(0x04, 0x50, DjiPayloads.GimbalHeartbeat, receiverType: 0x04, receiverId: 0, cmdType: 2);
+            var hbReplies = RecvAll(700);
             SendAck();
-        }
-        _udpSeq = (ushort)((_camChannel + 8) & 0xFFFF);
-        _lastTxSeq = _camChannel;
-        _peerAckedTxSeq = _camChannel;
-        Log($"通道同步完成: session=0x{_sessionId:X4} base=0x{_baseSeq:X4} camCh=0x{_camChannel:X4} nextTx=0x{_udpSeq:X4}");
-
-        // 5. Minimal registration sequence
-        SendDuml(0x00, 0x81, DjiPayloads.AppDeviceInfo, receiverType: 0x08, receiverId: 2, cmdType: 4);
-        RecvAll(350); SendAck();
-        Log("已发送 00/81 APP device-info");
-
-        SendDuml(0x00, 0x88, DjiPayloads.AppPresence, receiverType: 0x08, receiverId: 1, cmdType: 2);
-        RecvAll(350); SendAck();
-        Log("已发送 00/88 APP presence");
-
-        SendDuml(0x03, 0xDA, DjiPayloads.GimbalInit, receiverType: 0x03, receiverId: 0, cmdType: 2);
-        RecvAll(350); SendAck();
-        Log("已发送 03/DA gimbal init");
-
-        // 6. Readiness probe: 04/50 gimbal heartbeat
-        SendDuml(0x04, 0x50, DjiPayloads.GimbalHeartbeat, receiverType: 0x04, receiverId: 0, cmdType: 2);
-        var hbReplies = RecvAll(700);
-        SendAck();
-        var hb = DumlCodec.FindReply(hbReplies, 0x04, 0x50);
-        if (hb == null)
-        {
-            Log("警告: 04/50 云台心跳暂未收到回复，仍尝试继续启动监听与日志（可能首次配对需在机身屏幕确认）");
-        }
-        else
-        {
-            _lastHbReplyTs = Stopwatch.GetTimestamp();
-            Log($"04/50 云台心跳回复正常: {Convert.ToHexString(hb)}");
-        }
-
-        // 7. Live view startup sequence (capture-verified safe order)
-        if (enableLiveView)
-        {
-            var logDir = Path.GetDirectoryName(_logFilePath);
-            _media.Start(logDir);
-            foreach (var (cmd, delayMs) in Pocket3WifiCommands.LiveViewStartupSequence())
+            var hb = DumlCodec.FindReply(hbReplies, 0x04, 0x50);
+            if (hb == null)
             {
-                SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
-                if (delayMs > 0) Thread.Sleep(delayMs);
+                Log("警告: 04/50 云台心跳暂未收到回复，仍尝试继续启动监听与日志（可能首次配对需在机身屏幕确认）");
             }
-            Log("已发送 H.264 实时图传启动序列 (01/01 + 09/A8)");
+            else
+            {
+                _lastHbReplyTs = Stopwatch.GetTimestamp();
+                Log($"04/50 云台心跳回复正常: {Convert.ToHexString(hb)}");
+            }
+
+            if (ct.IsCancellationRequested) { Fail("连接已取消"); return false; }
+
+            // 7. Live view startup sequence (capture-verified safe order)
+            if (enableLiveView)
+            {
+                var logDir = Path.GetDirectoryName(_logFilePath);
+                _media.Start(logDir);
+                foreach (var (cmd, delayMs) in Pocket3WifiCommands.LiveViewStartupSequence())
+                {
+                    SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
+                    if (delayMs > 0) Thread.Sleep(delayMs);
+                }
+                Log("已发送 H.264 实时图传启动序列 (01/01 + 09/A8)");
+            }
+
+            // 8. Queue 00/99 readback subscriptions + one-shot 02/8E GET queries (never polled)
+            foreach (var prop in Pocket3WifiCommands.CoreReadbackProperties)
+                _cmdQueue.Enqueue(Pocket3WifiCommands.SubscribeProperty(prop, _propTxId++));
+            _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0000, "Pro 状态"));
+            _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x000F, "ISO 上限"));
+            _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0020, "声道"));
+            _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x003B, "产品展示"));
+            Log($"已入队 {Pocket3WifiCommands.CoreReadbackProperties.Length} 个 00/99 参数订阅 + 4 次 02/8E 单次状态查询");
+
+            _lastInboundTs = Stopwatch.GetTimestamp();
+            _connected = true;
+            _running = true;
+            _pumpThread = new Thread(PumpLoop) { IsBackground = true, Name = "Pocket3WifiUdpPump" };
+            _pumpThread.Start();
+
+            UpdateState(s =>
+            {
+                s.Connected = true;
+                s.StatusMessage = hb != null ? "已连接（心跳正常）" : "已连接（等待授权/心跳）";
+            });
+            ConnectionChanged?.Invoke(true);
+            return true;
         }
-
-        // 8. Queue 00/99 readback subscriptions + one-shot 02/8E GET queries (never polled)
-        foreach (var prop in Pocket3WifiCommands.CoreReadbackProperties)
-            _cmdQueue.Enqueue(Pocket3WifiCommands.SubscribeProperty(prop, _propTxId++));
-        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0000, "Pro 状态"));
-        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x000F, "ISO 上限"));
-        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x0020, "声道"));
-        _cmdQueue.Enqueue(Pocket3WifiCommands.QueryKeyedParam(0x003B, "产品展示"));
-        Log($"已入队 {Pocket3WifiCommands.CoreReadbackProperties.Length} 个 00/99 参数订阅 + 4 次 02/8E 单次状态查询");
-
-        _connected = true;
-        _running = true;
-        _pumpThread = new Thread(PumpLoop) { IsBackground = true, Name = "Pocket3WifiUdpPump" };
-        _pumpThread.Start();
-
-        UpdateState(s =>
-        {
-            s.Connected = true;
-            s.StatusMessage = hb != null ? "已连接（心跳正常）" : "已连接（等待授权/心跳）";
-        });
-        ConnectionChanged?.Invoke(true);
-        return true;
     }
 
     public void QueueCommand(Pocket3WifiCommand cmd, bool watchReply = false)
@@ -383,9 +427,13 @@ public sealed class Pocket3WifiService : IDisposable
         Log("[ALBUM] 已入队退出相册并恢复图传");
     }
 
-    public void Disconnect() => DisconnectCore();
+    public void Disconnect(bool fast = false)
+    {
+        try { _connectCts?.Cancel(); } catch { }
+        lock (_lifecycleLock) DisconnectCoreLocked(fast);
+    }
 
-    private void DisconnectCore()
+    private void DisconnectCoreLocked(bool fast = false)
     {
         bool wasConnected = _connected || _running;
         _stickActive = false;
@@ -400,8 +448,12 @@ public sealed class Pocket3WifiService : IDisposable
             pending.Tcs.TrySetResult(new Pocket3MediaPage(new List<Pocket3MediaItem>(), false, null, "已断开连接"));
             pending.DeleteTcs?.TrySetResult((false, false, "已断开连接"));
         }
-        try { _pumpThread?.Join(1500); } catch { }
+        if (_pumpThread != null && Thread.CurrentThread != _pumpThread)
+        {
+            try { _pumpThread.Join(fast ? 500 : 1500); } catch { }
+        }
         _pumpThread = null;
+        _pendingReplies.Clear();
 
         if (_udp != null && _peer != null)
         {
@@ -413,7 +465,7 @@ public sealed class Pocket3WifiService : IDisposable
                     SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
                     if (delayMs > 0) Thread.Sleep(delayMs);
                 }
-                long drainEnd = Stopwatch.GetTimestamp() + (long)(0.6 * Stopwatch.Frequency);
+                long drainEnd = Stopwatch.GetTimestamp() + (long)((fast ? 0.15 : 0.6) * Stopwatch.Frequency);
                 while (Stopwatch.GetTimestamp() < drainEnd)
                 {
                     RecvBurst(12, 4);
@@ -477,7 +529,9 @@ public sealed class Pocket3WifiService : IDisposable
 
                 while (_cmdQueue.TryDequeue(out var cmd))
                 {
-                    SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
+                    ushort msgId = SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
+                    if (ShouldTrackCommandReply(cmd))
+                        _pendingReplies[msgId] = (cmd, now);
                     Log($"[TX] {cmd.Label} ({cmd.CmdSet:X2}/{cmd.CmdId:X2})");
                     if (cmd.CmdSet == 0x04 && cmd.CmdId == 0x4C && cmd.Payload.Length == 2 && cmd.Payload[1] == 0x00)
                     {
@@ -540,7 +594,23 @@ public sealed class Pocket3WifiService : IDisposable
                 if (now >= nextDiag)
                 {
                     LogDiag5s(now, freq);
+                    PrunePendingReplies(now, freq);
                     nextDiag = now + freq * 5;
+                }
+
+                // Auto-disconnect if the camera stopped answering (sleeping, powered off, or Wi-Fi switched back to a router).
+                double inboundAgeSec = (now - _lastInboundTs) / (double)freq;
+                double hbTimeoutSec = _lastHbReplyTs == 0 ? InitialInboundTimeoutSec : LinkLossTimeoutSec;
+                if (_running && inboundAgeSec >= hbTimeoutSec)
+                {
+                    if (Interlocked.CompareExchange(ref _linkLostTriggered, 1, 0) == 0)
+                    {
+                        Log($"检测到链路超时（连续 {inboundAgeSec:F1}s 无入站数据），自动断开 Wi-Fi 会话");
+                        UpdateState(s => s.StatusMessage = "连接超时，已自动断开");
+                        _running = false;
+                        _ = Task.Run(() => Disconnect(fast: true));
+                        break;
+                    }
                 }
             }
         }
@@ -548,6 +618,30 @@ public sealed class Pocket3WifiService : IDisposable
         {
             if (_running) Log($"UDP 泵线程异常: {ex.Message}");
         }
+    }
+
+    private static bool ShouldTrackCommandReply(Pocket3WifiCommand cmd)
+    {
+        if (cmd.CmdSet == 0x00 && cmd.CmdId is 0x99 or 0x88 or 0x81) return false;
+        if (cmd.CmdSet == 0x04 && cmd.CmdId == 0x50) return false;
+        if (cmd.CmdSet == 0x01 && cmd.CmdId == 0x01) return false;
+        if (cmd.CmdSet == 0x09 && cmd.CmdId == 0xA8) return false;
+        if (cmd.CmdSet == 0x02 && cmd.CmdId == 0xA5) return false;
+        if (cmd.CmdSet == 0x02 && cmd.CmdId == 0x8E && cmd.Payload.Length >= 2 && cmd.Payload[0] == 0x00 && cmd.Payload[1] == 0x01)
+            return false; // one-shot GET query
+        return cmd.CmdType == 2;
+    }
+
+    private void PrunePendingReplies(long now, long freq)
+    {
+        if (_pendingReplies.Count == 0) return;
+        var stale = new List<ushort>();
+        foreach (var kv in _pendingReplies)
+        {
+            if ((now - kv.Value.Ts) > freq * 10)
+                stale.Add(kv.Key);
+        }
+        foreach (var k in stale) _pendingReplies.Remove(k);
     }
 
     private void ExecuteAlbumJobOnPump(AlbumJob job, long freq)
@@ -578,7 +672,24 @@ public sealed class Pocket3WifiService : IDisposable
                 }
                 else
                 {
-                    Log("[ALBUM] 已退出回放模式");
+                    // Pocket 3 ignores 02/0C (returns E0); send LIVE_START briefly to leave playback mode, then LIVE_IDLE to stay idle.
+                    var lvSeq = Pocket3WifiCommands.LiveViewStartupSequence();
+                    var startCmd = lvSeq.FirstOrDefault(x => x.Cmd.Label == "LV START").Cmd;
+                    if (startCmd != null)
+                    {
+                        for (int i = 0; i < 4; i++)
+                        {
+                            SendDuml(startCmd.CmdSet, startCmd.CmdId, startCmd.Payload, startCmd.ReceiverType, startCmd.ReceiverId, startCmd.CmdType);
+                            Thread.Sleep(20);
+                        }
+                        DrainAndAckOnPump(250, freq);
+                    }
+                    foreach (var (cmd, delayMs) in Pocket3WifiCommands.LiveViewShutdownSequence())
+                    {
+                        SendDuml(cmd.CmdSet, cmd.CmdId, cmd.Payload, cmd.ReceiverType, cmd.ReceiverId, cmd.CmdType);
+                        if (delayMs > 0) Thread.Sleep(delayMs);
+                    }
+                    Log("[ALBUM] 已退出回放模式并回到待机（未开启图传）");
                 }
                 job.Tcs.TrySetResult(new Pocket3MediaPage(new List<Pocket3MediaItem>(), false, null, "已退出相册"));
                 return;
@@ -794,6 +905,7 @@ public sealed class Pocket3WifiService : IDisposable
 
     private void ProcessInbound(List<byte[]> datagrams, long nowTs)
     {
+        if (datagrams.Count > 0) _lastInboundTs = nowTs;
         foreach (var d in datagrams)
         {
             _inboundDatagrams5s++;
@@ -812,6 +924,11 @@ public sealed class Pocket3WifiService : IDisposable
             {
                 ushort key = (ushort)((f.CommandSet << 8) | f.CommandId);
                 _inboundDumlCounts[key] = _inboundDumlCounts.GetValueOrDefault(key) + 1;
+
+                if ((f.Flags & 0x80) != 0 && _pendingReplies.Remove(f.Id, out var pendingCmd))
+                {
+                    CommandReplied?.Invoke(pendingCmd.Cmd, f.Payload);
+                }
 
                 if (f.CommandSet == 0x04 && f.CommandId == 0x50)
                 {
@@ -1070,15 +1187,17 @@ public sealed class Pocket3WifiService : IDisposable
         SendDuml(0x04, 0x01, Pocket3WifiCommands.GimbalVelocityPayload(pitch, yaw), receiverType: 0x04, receiverId: 0, cmdType: 0);
     }
 
-    private void SendDuml(byte cmdSet, byte cmdId, byte[] payload, byte receiverType, byte receiverId, byte cmdType)
+    private ushort SendDuml(byte cmdSet, byte cmdId, byte[] payload, byte receiverType, byte receiverId, byte cmdType)
     {
         _cmdCounter++;
+        ushort msgId = _dumlSeq++;
         var rt = DumlRoutingHeader.Encode(_udpSeq, _peerAckedTxSeq, _cmdCounter, drone: false);
-        var duml = DumlCodec.EncodeCommand(cmdSet, cmdId, payload, receiverType, receiverId, cmdType, _dumlSeq++);
+        var duml = DumlCodec.EncodeCommand(cmdSet, cmdId, payload, receiverType, receiverId, cmdType, msgId);
         var body = new byte[rt.Length + duml.Length];
         Buffer.BlockCopy(rt, 0, body, 0, rt.Length);
         Buffer.BlockCopy(duml, 0, body, rt.Length, duml.Length);
         SendRaw(0x05, body);
+        return msgId;
     }
 
     private void SendRawDumlFrame(byte cmdSet, byte cmdId, byte[] payload, ushort target, ushort msgId, byte flags)
@@ -1165,7 +1284,7 @@ public sealed class Pocket3WifiService : IDisposable
             try
             {
                 var data = _udp.Receive(ref ep);
-                if (data.Length > 0)
+                if (data.Length > 0 && (_peer == null || ep.Address.Equals(_peer.Address)))
                 {
                     ObserveTransport(data);
                     list.Add(data);
@@ -1207,10 +1326,27 @@ public sealed class Pocket3WifiService : IDisposable
             var cfgDir = Path.GetDirectoryName(AppSettings.ResolveConfigFile()) ?? AppContext.BaseDirectory;
             var logDir = Path.Combine(cfgDir, "logs");
             Directory.CreateDirectory(logDir);
+            PruneOldLogs(logDir);
             _logFilePath = Path.Combine(logDir, $"wifi_{DateTime.Now:yyyyMMdd_HHmmss}.log");
             _logWriter = new StreamWriter(_logFilePath, append: false, new UTF8Encoding(false)) { AutoFlush = true };
         }
         catch { _logWriter = null; }
+    }
+
+    private static void PruneOldLogs(string logDir)
+    {
+        try
+        {
+            var files = new DirectoryInfo(logDir)
+                .GetFiles("wifi_*.log")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Skip(MaxLogFiles - 1);
+            foreach (var f in files)
+            {
+                try { f.Delete(); } catch { }
+            }
+        }
+        catch { }
     }
 
     private void CloseLogFile()
@@ -1326,7 +1462,7 @@ public sealed class Pocket3WifiService : IDisposable
 
     public void Dispose()
     {
-        DisconnectCore();
+        Disconnect(fast: true);
         _media.Dispose();
     }
 }

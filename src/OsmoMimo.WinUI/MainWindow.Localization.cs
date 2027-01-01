@@ -268,17 +268,29 @@ public sealed partial class MainWindow
         TxtDockGrid.Text = Loc.T("dock_grid");
         ToolTipService.SetToolTip(PillGrid, Loc.T("tip_grid"));
 
+        // Album Overlay & Banners
+        TxtAlbumOvTitle.Text = Loc.T("alb_ov_title");
+        TxtAlbumOvDesc.Text = Loc.T("alb_ov_desc");
+        BtnAlbumOvFocus.Content = Loc.T("alb_ov_focus");
+        BtnAlbumOvClose.Content = Loc.T("alb_ov_close");
+        FfmpegMissingBanner.Title = Loc.T("ffmpeg_banner_title");
+        FfmpegMissingBanner.Message = Loc.T("ffmpeg_banner_msg");
+
         // Tabs
         SelGimbal.Text = Loc.T("tab_gimbal");
         SelImage.Text = Loc.T("tab_image");
         SelTracking.Text = Loc.T("tab_tracking");
         SelOutput.Text = Loc.T("tab_output");
+        SelWifi.Text = Loc.T("tab_wifi");
         SelSettings.Text = Loc.T("tab_settings");
 
         // Gimbal tab
         CoopBanner.Title = Loc.T("coop_banner_title");
         CoopBanner.Message = Loc.T("coop_banner_msg");
         SecJoystick.Text = Loc.T("sec_joystick");
+        BadgeJoyCommon.Text = Loc.T("badge_common");
+        JoystickPad.RefreshLocalization();
+        UsbGimbalHint.Text = Loc.T("usb_gimbal_hint");
         BtnGRecenter.Content = Loc.T("btn_g_recenter");
         BtnGFlip.Content = Loc.T("btn_g_selfie");
         BtnGRoll0.Content = Loc.T("btn_g_roll0");
@@ -309,6 +321,7 @@ public sealed partial class MainWindow
         BtnLoadLut.Content = Loc.T("btn_load_lut");
         SlLutInt.SetTitle(Loc.T("sl_lut_int"));
         SecColorGrade.Text = Loc.T("sec_color_grade");
+        BadgeColorGradeCommon.Text = Loc.T("badge_common");
         BtnResetColor.Content = Loc.T("btn_reset");
         SlEv.SetTitle(Loc.T("sl_ev"));
         SlBright.SetTitle(Loc.T("sl_bright"));
@@ -327,6 +340,21 @@ public sealed partial class MainWindow
         ChkHist.Content = Loc.T("btn_hist");
         ChkWave.Content = Loc.T("btn_wave");
         ChkHud.Content = Loc.T("btn_hud");
+        LblHudOptionsTitle.Text = Loc.T("hud_sec_title");
+        LblHudStream.Text = Loc.T("hud_row_stream");
+        LblHudMode.Text = Loc.T("hud_row_mode");
+        LblHudCam.Text = Loc.T("hud_row_cam");
+        LblHudGimbal.Text = Loc.T("hud_row_gimbal");
+        LblHudBat.Text = Loc.T("hud_row_bat");
+        LblHudSd.Text = Loc.T("hud_row_sd");
+        LblHudTrack.Text = Loc.T("hud_row_track");
+        InitHudPosCombo(HudPosStreamCombo, _settings.Monitor.HudPosStreamInfo);
+        InitHudPosCombo(HudPosModeCombo, _settings.Monitor.HudPosModeSpec);
+        InitHudPosCombo(HudPosCamParamsCombo, _settings.Monitor.HudPosCamParams);
+        InitHudPosCombo(HudPosGimbalCombo, _settings.Monitor.HudPosGimbal);
+        InitHudPosCombo(HudPosBatteryCombo, _settings.Monitor.HudPosBattery);
+        InitHudPosCombo(HudPosStorageCombo, _settings.Monitor.HudPosStorage);
+        InitHudPosCombo(HudPosTrackCombo, _settings.Monitor.HudPosTrack);
         SecTransform.Text = Loc.T("sec_transform");
         BtnMirrorH.Content = Loc.T("btn_mirror_h");
         BtnFlipV.Content = Loc.T("btn_flip_v");
@@ -355,9 +383,11 @@ public sealed partial class MainWindow
 
         // Output tab
         SecAudio.Text = Loc.T("sec_audio");
+        WifiOutputAudioNote.Text = Loc.T("wifi_out_audio_note");
         SlAudioVol.SetTitle(Loc.T("sl_audio_vol"));
         BtnAudioMute.Content = Loc.T("btn_mute");
         SecRecord.Text = Loc.T("sec_record");
+        WifiOutputRecNote.Text = Loc.T("wifi_out_rec_note");
         BtnBrowseRec.Content = Loc.T("btn_browse");
         ToolTipService.SetToolTip(BtnOpenRec, Loc.T("tip_open_rec"));
         LblContainer.Text = Loc.T("lbl_container");
@@ -376,12 +406,103 @@ public sealed partial class MainWindow
         else
             BtnVcam.Content = _vcam.IsActive ? Loc.T("btn_vcam_off") : Loc.T("btn_vcam_on");
 
+        // Wi-Fi tab
+        SecWifiConnect.Text = Loc.T("wifi_sec_connect");
+        TxtWifiWizardDesc.Text = Loc.T("wifi_wizard_desc");
+        BtnRecheckWireless.Content = Loc.T("wifi_recheck");
+        TxtWifiStep1Title.Text = Loc.T("wifi_step1_title");
+        BtnBleWake.Content = Loc.T("wifi_btn_wake");
+        TxtWifiStep2Title.Text = Loc.T("wifi_step2_title");
+        BtnBleJoinAp.Content = Loc.T("wifi_btn_join");
+        BtnBleCopyPass.Content = Loc.T("wifi_btn_copy_pass");
+        TxtWifiStep3Title.Text = Loc.T("wifi_step3_title");
+        LblWifiLiveView.Text = Loc.T("wifi_opt_liveview");
+        LblWifiUseVideo.Text = Loc.T("wifi_opt_usevideo");
+        if (!_wifiConnectBusy) BtnWifiConnect.Content = Loc.T("wifi_btn_connect");
+        BtnWifiDisconnect.Content = Loc.T("wifi_btn_disconnect");
+        TxtWifiStep3Note.Text = Loc.T("wifi_step3_note");
+        TxtWifiAdvParams.Text = Loc.T("wifi_adv_params");
+
+        SecWifiMode.Text = Loc.T("wifi_sec_mode");
+        LblWifiModeGroup.Text = Loc.T("wifi_lbl_mode");
+        BtnWifiModeVideo.Content = Loc.T("wifi_mode_video");
+        BtnWifiModePhoto.Content = Loc.T("wifi_mode_photo");
+        BtnWifiModeSlowMo.Content = Loc.T("wifi_mode_slowmo");
+        BtnWifiModeLowLight.Content = Loc.T("wifi_mode_lowlight");
+        BtnWifiModeTimelapse.Content = Loc.T("wifi_mode_timelapse");
+        BtnWifiModeHyperlapse.Content = Loc.T("wifi_mode_hyperlapse");
+        BtnWifiModeMotionlapse.Content = Loc.T("wifi_mode_motionlapse");
+        BtnWifiModePano.Content = Loc.T("wifi_mode_pano");
+        LblPhotoAspect.Text = Loc.T("wifi_lbl_aspect");
+        LblPhotoFmt.Text = Loc.T("wifi_lbl_format");
+        TxtLapseVid.Text = Loc.T("wifi_lapse_vid");
+        TxtLapseJpeg.Text = Loc.T("wifi_lapse_jpeg");
+        TxtLapseRaw.Text = Loc.T("wifi_lapse_raw");
+        TxtHyperlapseHint.Text = Loc.T("wifi_readonly_hint");
+        BtnMotLR.Content = Loc.T("wifi_dir_lr");
+        BtnMotRL.Content = Loc.T("wifi_dir_rl");
+        BtnMotCustom.Content = Loc.T("wifi_dir_custom");
+        LblPanoType.Text = Loc.T("wifi_lbl_type");
+        LblPanoFmt.Text = Loc.T("wifi_lbl_format");
+        TxtPanoHint.Text = Loc.T("wifi_pano_ro_hint");
+        TxtWifiOpenAlbum.Text = Loc.T("wifi_open_album");
+
+        SecWifiCam.Text = Loc.T("wifi_sec_cam");
+        WifiCamConnBadge.Text = Loc.T(_wifi.IsConnected ? "wifi_badge_connected" : "wifi_badge_disconnected");
+        LblWifiProToggle.Text = Loc.T("wifi_pro_toggle");
+        LblWifiGrpExpWb.Text = Loc.T("wifi_grp_exp_wb");
+        BtnWifiExpAuto.Content = Loc.T("wifi_exp_auto");
+        BtnWifiExpManual.Content = Loc.T("wifi_exp_manual");
+        LblWifiIsoMax.Text = Loc.T("wifi_lbl_iso_max");
+        LblWifiShutter.Text = Loc.T("wifi_lbl_shutter");
+        LblWifiWb.Text = Loc.T("wifi_lbl_wb");
+        LblWifiGrpColor.Text = Loc.T("wifi_grp_color");
+        LblWifiGrpFocus.Text = Loc.T("wifi_grp_focus");
+        BtnWifiShowcase.Content = Loc.T("wifi_showcase");
+        LblWifiGrpCodec.Text = Loc.T("wifi_grp_codec");
+        LblWifiGrpAudio.Text = Loc.T("wifi_grp_audio");
+        BtnWifiAudioMono.Content = Loc.T("wifi_audio_mono");
+        BtnWifiAudioStereo.Content = Loc.T("wifi_audio_stereo");
+
+        SecWifiTrack.Text = Loc.T("wifi_sec_track");
+        ChkWifiBoxActiveTrack.Content = Loc.T("wifi_box_active");
+        LblWifiTrackMode.Text = Loc.T("wifi_lbl_track_mode");
+        var prevTrackIdx = WifiTrackModeCombo.SelectedIndex;
+        if (WifiTrackModeCombo.Items.Count == 3)
+        {
+            if (WifiTrackModeCombo.Items[0] is ComboBoxItem tm0) tm0.Content = Loc.T("wifi_track_smart");
+            if (WifiTrackModeCombo.Items[1] is ComboBoxItem tm1) tm1.Content = Loc.T("wifi_track_face");
+            if (WifiTrackModeCombo.Items[2] is ComboBoxItem tm2) tm2.Content = Loc.T("wifi_track_smart_alt");
+        }
+        else
+        {
+            WifiTrackModeCombo.Items.Clear();
+            WifiTrackModeCombo.Items.Add(new ComboBoxItem { Content = Loc.T("wifi_track_smart"), Tag = (byte)0x00 });
+            WifiTrackModeCombo.Items.Add(new ComboBoxItem { Content = Loc.T("wifi_track_face"), Tag = (byte)0x01 });
+            WifiTrackModeCombo.Items.Add(new ComboBoxItem { Content = Loc.T("wifi_track_smart_alt"), Tag = (byte)0x02 });
+            WifiTrackModeCombo.SelectedIndex = Math.Clamp(prevTrackIdx, 0, 2);
+        }
+        BtnWifiBoxSelect.Content = Loc.T("btn_box_select");
+        BtnWifiStopTrack.Content = Loc.T("wifi_btn_stop_track");
+
+        SecWifiGimbal.Text = Loc.T("wifi_sec_gimbal");
+        BtnWifiGimbalLock.Content = Loc.T("wifi_gimbal_lock");
+        BtnWifiGimbalFollow.Content = Loc.T("wifi_gimbal_follow");
+        LblWifiZoom.Text = Loc.T("wifi_lbl_zoom");
+
         // Settings tab
         SecModelDevice.Text = Loc.T("sec_model_device");
+        UsbModelDeviceHint.Text = Loc.T("usb_model_hint");
         LblTargetModel.Text = Loc.T("lbl_target_model");
         LblVideoDev.Text = Loc.T("lbl_video_dev");
         ToolTipService.SetToolTip(BtnRefreshDevices, Loc.T("btn_refresh"));
         SecDiag.Text = Loc.T("sec_diag");
+        BtnWifiCopyLog.Content = Loc.T("wifi_btn_copy_log");
+        BtnWifiRestartLv.Content = Loc.T("wifi_btn_restart_lv");
+        TxtWifiExpRaw.Text = Loc.T("wifi_exp_raw");
+        WifiLogBox.PlaceholderText = Loc.T("wifi_log_placeholder");
+        RawPayloadBox.Header = Loc.T("wifi_raw_payload_hdr");
+        BtnWifiSendRaw.Content = Loc.T("wifi_btn_send_raw");
         LblCaps.Text = Loc.T("lbl_caps");
         TxtBtnCaps.Text = Loc.T("btn_view");
         LblRescan.Text = Loc.T("lbl_rescan");
@@ -414,6 +535,7 @@ public sealed partial class MainWindow
         _pip?.RefreshLocalization();
         FooterShortcuts.Text = Loc.T("footer_shortcuts");
         if (_formatTree.Count > 0) RebuildResFlyoutLocalization();
+        UpdateConnectionStepHighlights();
         UpdateProtocolControlStates();
 
         _suppressUiEvents = prevSuppress;

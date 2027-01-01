@@ -16,6 +16,7 @@ public sealed class PocketHardwareService : IDisposable
     public event Action<AxisPose>? PoseUpdated;
     public event Action<AudioMeterSample>? AudioMeterUpdated;
     public event Action<string>? DeviceLost;
+    public event Action<string>? AudioDeviceLost;
 
     #region COM Guids & Interfaces
     private static class Guids
@@ -224,6 +225,7 @@ public sealed class PocketHardwareService : IDisposable
     }
 
     [DllImport("ole32.dll")] private static extern void CoTaskMemFree(IntPtr pv);
+    [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PROPVARIANT pvar);
 
     [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint uPeriod);
     [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint uPeriod);
@@ -325,7 +327,8 @@ public sealed class PocketHardwareService : IDisposable
             catch (Exception ex) { err = ex; }
             finally { done.Set(); }
         });
-        done.Wait(8000);
+        if (!done.Wait(8000))
+            throw new TimeoutException("Motion thread request timed out");
         if (err != null) throw err;
         return res;
     }
@@ -348,7 +351,8 @@ public sealed class PocketHardwareService : IDisposable
             catch (Exception ex) { err = ex; }
             finally { done.Set(); }
         });
-        done.Wait(5000);
+        if (!done.Wait(5000))
+            throw new TimeoutException("Audio thread request timed out");
         if (err != null) throw err;
         return res;
     }
@@ -383,7 +387,7 @@ public sealed class PocketHardwareService : IDisposable
                 try
                 {
                     Guid bagIid = Guids.IID_IPropertyBag;
-                    mon[0].BindToStorage(null, null, ref bagIid, out var bagObj);
+                    mon[0].BindToStorage(null!, null!, ref bagIid, out var bagObj);
                     var bag = (IPropertyBag)bagObj;
                     if (bag.Read("FriendlyName", out var nv, IntPtr.Zero) == 0 && nv != null) name = nv.ToString() ?? "";
                     if (bag.Read("DevicePath", out var pv, IntPtr.Zero) == 0 && pv != null) path = pv.ToString() ?? "";
@@ -430,7 +434,7 @@ public sealed class PocketHardwareService : IDisposable
 
             object? filterObj = null;
             Guid fIid = Guids.IID_IBaseFilter;
-            try { matched.BindToObject(null, null, ref fIid, out filterObj); }
+            try { matched.BindToObject(null!, null!, ref fIid, out filterObj); }
             catch (Exception ex)
             {
                 Marshal.ReleaseComObject(matched);
@@ -1023,7 +1027,8 @@ public sealed class PocketHardwareService : IDisposable
             Thread.Sleep(25);
             if (!_meterEnabled) continue;
             float peak = 0f, left = 0f, right = 0f;
-            bool muted = false, ok = false;
+            bool muted = false, ok = false, audioLost = false;
+            string lostAudioName = "";
             lock (_audioLock)
             {
                 if (_captureClient != null && _capChannels > 0)
@@ -1032,10 +1037,24 @@ public sealed class PocketHardwareService : IDisposable
                     bool gotAny = false;
                     try
                     {
-                        while (_captureClient.GetNextPacketSize(out uint pktFrames) == 0 && pktFrames > 0)
+                        while (true)
                         {
-                            if (_captureClient.GetBuffer(out IntPtr dataPtr, out uint frames, out uint flags, out _, out _) != 0)
+                            int nhr = _captureClient.GetNextPacketSize(out uint pktFrames);
+                            if (unchecked((uint)nhr) is 0x88890004 or 0x88890010)
+                            {
+                                audioLost = true;
+                                lostAudioName = ConnectedAudioName;
                                 break;
+                            }
+                            if (nhr != 0 || pktFrames == 0) break;
+                            int ghr = _captureClient.GetBuffer(out IntPtr dataPtr, out uint frames, out uint flags, out _, out _);
+                            if (unchecked((uint)ghr) is 0x88890004 or 0x88890010)
+                            {
+                                audioLost = true;
+                                lostAudioName = ConnectedAudioName;
+                                break;
+                            }
+                            if (ghr != 0) break;
                             try
                             {
                                 gotAny = true;
@@ -1064,6 +1083,38 @@ public sealed class PocketHardwareService : IDisposable
                                             if (sR > pktR) pktR = sR;
                                         }
                                     }
+                                    else if (!_capIsFloat && _capBitsPerSample == 24)
+                                    {
+                                        byte* bp = (byte*)dataPtr;
+                                        int stride = ch * 3;
+                                        for (uint i = 0; i < frames; i++)
+                                        {
+                                            byte* f = bp + i * stride;
+                                            int vL = (f[0] | (f[1] << 8) | (f[2] << 16));
+                                            if ((vL & 0x800000) != 0) vL |= unchecked((int)0xFF000000);
+                                            float sL = Math.Abs(vL) / 8388608f;
+                                            float sR = sL;
+                                            if (ch >= 2)
+                                            {
+                                                int vR = (f[3] | (f[4] << 8) | (f[5] << 16));
+                                                if ((vR & 0x800000) != 0) vR |= unchecked((int)0xFF000000);
+                                                sR = Math.Abs(vR) / 8388608f;
+                                            }
+                                            if (sL > pktL) pktL = sL;
+                                            if (sR > pktR) pktR = sR;
+                                        }
+                                    }
+                                    else if (!_capIsFloat && _capBitsPerSample == 32)
+                                    {
+                                        int* ip = (int*)dataPtr;
+                                        for (uint i = 0; i < frames; i++)
+                                        {
+                                            float sL = Math.Abs(ip[i * ch] / 2147483648f);
+                                            float sR = ch >= 2 ? Math.Abs(ip[i * ch + 1] / 2147483648f) : sL;
+                                            if (sL > pktL) pktL = sL;
+                                            if (sR > pktR) pktR = sR;
+                                        }
+                                    }
                                 }
                             }
                             finally { _captureClient.ReleaseBuffer(frames); }
@@ -1071,17 +1122,24 @@ public sealed class PocketHardwareService : IDisposable
                     }
                     catch { }
 
-                    // Fast attack, smooth ballistics release (~30Hz UI cadence)
-                    _meterSmoothL = pktL >= _meterSmoothL ? pktL : _meterSmoothL * 0.78f;
-                    _meterSmoothR = pktR >= _meterSmoothR ? pktR : _meterSmoothR * 0.78f;
-                    if (_meterSmoothL < 0.0005f) _meterSmoothL = 0f;
-                    if (_meterSmoothR < 0.0005f) _meterSmoothR = 0f;
-                    if (gotAny || _meterSmoothL > 0f || _meterSmoothR > 0f)
+                    if (audioLost)
                     {
-                        left = Math.Clamp(_meterSmoothL, 0f, 1f);
-                        right = Math.Clamp(_meterSmoothR, 0f, 1f);
-                        peak = Math.Max(left, right);
-                        ok = true;
+                        DisconnectAudioUnlocked();
+                    }
+                    else
+                    {
+                        // Fast attack, smooth ballistics release (~30Hz UI cadence)
+                        _meterSmoothL = pktL >= _meterSmoothL ? pktL : _meterSmoothL * 0.78f;
+                        _meterSmoothR = pktR >= _meterSmoothR ? pktR : _meterSmoothR * 0.78f;
+                        if (_meterSmoothL < 0.0005f) _meterSmoothL = 0f;
+                        if (_meterSmoothR < 0.0005f) _meterSmoothR = 0f;
+                        if (gotAny || _meterSmoothL > 0f || _meterSmoothR > 0f)
+                        {
+                            left = Math.Clamp(_meterSmoothL, 0f, 1f);
+                            right = Math.Clamp(_meterSmoothR, 0f, 1f);
+                            peak = Math.Max(left, right);
+                            ok = true;
+                        }
                     }
                 }
                 else if (_audioMeter != null)
@@ -1101,7 +1159,15 @@ public sealed class PocketHardwareService : IDisposable
                 }
                 if (_audioVol != null) _audioVol.GetMute(out muted);
             }
-            if (ok) AudioMeterUpdated?.Invoke(new AudioMeterSample(peak, left, right, muted));
+            if (audioLost)
+            {
+                AudioMeterUpdated?.Invoke(new AudioMeterSample(0f, 0f, 0f, true));
+                AudioDeviceLost?.Invoke(string.IsNullOrEmpty(lostAudioName) ? "Audio" : lostAudioName);
+            }
+            else if (ok)
+            {
+                AudioMeterUpdated?.Invoke(new AudioMeterSample(peak, left, right, muted));
+            }
         }
     }
 
@@ -1112,8 +1178,18 @@ public sealed class PocketHardwareService : IDisposable
             if (dev.OpenPropertyStore(0, out var ps) == 0 && ps != null)
             {
                 string name = "";
-                if (ps.GetValue(ref pk, out var pv) == 0 && pv.vt == 31 && pv.ptrVal != IntPtr.Zero)
-                    name = Marshal.PtrToStringUni(pv.ptrVal) ?? "";
+                if (ps.GetValue(ref pk, out var pv) == 0)
+                {
+                    try
+                    {
+                        if (pv.vt == 31 && pv.ptrVal != IntPtr.Zero)
+                            name = Marshal.PtrToStringUni(pv.ptrVal) ?? "";
+                    }
+                    finally
+                    {
+                        PropVariantClear(ref pv);
+                    }
+                }
                 Marshal.ReleaseComObject(ps);
                 return name;
             }
@@ -1139,7 +1215,7 @@ public sealed class PocketHardwareService : IDisposable
             try
             {
                 Guid bagIid = Guids.IID_IPropertyBag;
-                mon[0].BindToStorage(null, null, ref bagIid, out var bagObj);
+                mon[0].BindToStorage(null!, null!, ref bagIid, out var bagObj);
                 var bag = (IPropertyBag)bagObj;
                 if (bag.Read("FriendlyName", out var nv, IntPtr.Zero) == 0 && nv != null) name = nv.ToString() ?? "";
                 if (bag.Read("DevicePath", out var pv, IntPtr.Zero) == 0 && pv != null) path = pv.ToString() ?? "";
@@ -1162,7 +1238,7 @@ public sealed class PocketHardwareService : IDisposable
                 try
                 {
                     Guid fIid = Guids.IID_IBaseFilter;
-                    mon[0].BindToObject(null, null, ref fIid, out var filterObj);
+                    mon[0].BindToObject(null!, null!, ref fIid, out var filterObj);
                     if (filterObj != null)
                     {
                         info.Formats = ReadFormats((IBaseFilter)filterObj);
@@ -1256,6 +1332,7 @@ public sealed class PocketHardwareService : IDisposable
                             DefaultFps = Math.Round(fps), MinFps = minFps, MaxFps = maxFps,
                         });
                     }
+                    if (mt.pUnk != IntPtr.Zero) Marshal.Release(mt.pUnk);
                     if (mt.pbFormat != IntPtr.Zero) Marshal.FreeCoTaskMem(mt.pbFormat);
                     Marshal.FreeCoTaskMem(pmt);
                 }

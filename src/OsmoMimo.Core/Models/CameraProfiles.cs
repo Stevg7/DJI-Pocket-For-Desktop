@@ -5,7 +5,7 @@ public static class AppInfo
 {
     public const string Name = "DJI Pocket For Desktop";
     public const string DisplayTitle = "DJI Pocket For Desktop";
-    public const string Version = "1.4.3";
+    public const string Version = "1.4.4";
     public const string Author = "Kura";
     public const string GitHubDisplay = "Stevg7/DJI-Pocket-For-Desktop";
     public const string GitHubUrl = "https://github.com/Stevg7/DJI-Pocket-For-Desktop";

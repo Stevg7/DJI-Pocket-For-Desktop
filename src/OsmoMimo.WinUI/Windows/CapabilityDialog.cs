@@ -83,7 +83,7 @@ public static class CapabilityDialog
             Clipboard.SetContent(dp);
         };
 
-        await dlg.ShowAsync();
+        await DialogHelper.ShowSafeAsync(dlg);
     }
 
     private static string FormatReport(ProbeResult? d)

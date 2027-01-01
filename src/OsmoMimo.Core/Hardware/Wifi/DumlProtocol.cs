@@ -135,20 +135,10 @@ public static class DumlCodec
     {
         foreach (var dg in datagrams)
         {
-            var span = dg.AsSpan();
-            int idx = 0;
-            while (idx + 11 <= span.Length)
+            foreach (var f in Scan(dg))
             {
-                if (span[idx] != Sof) { idx++; continue; }
-                int len = (span[idx + 1] | (span[idx + 2] << 8)) & 0x03FF;
-                if (len < MinFrameLength || idx + len > span.Length) { idx++; continue; }
-                if (DjiCrc.ComputeCrc8(span.Slice(idx, 3)) != span[idx + 3]) { idx++; continue; }
-                if (span[idx + 9] == cmdSet && span[idx + 10] == cmdId)
-                {
-                    int plLen = len - MinFrameLength;
-                    if (plLen > 0) return span.Slice(idx + 11, plLen).ToArray();
-                }
-                idx += len;
+                if (f.CommandSet == cmdSet && f.CommandId == cmdId && f.Payload.Length > 0)
+                    return f.Payload;
             }
         }
         return null;
@@ -219,8 +209,15 @@ public static class DumlTransportHeader
     {
         fields = default;
         if (datagram.Length < 8) return false;
+        ushort word0 = BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(0, 2));
+        if ((word0 & 0x8000) == 0) return false;
+        int totalLen = word0 & 0x3FFF;
+        if (totalLen < 8 || totalLen > datagram.Length) return false;
+        byte x = 0;
+        for (int i = 0; i < 7; i++) x ^= datagram[i];
+        if (x != datagram[7]) return false;
         fields = new DumlTransportFields(
-            BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(0, 2)) & 0x3FFF,
+            totalLen,
             BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(2, 2)),
             BinaryPrimitives.ReadUInt16LittleEndian(datagram.Slice(4, 2)),
             datagram[6],

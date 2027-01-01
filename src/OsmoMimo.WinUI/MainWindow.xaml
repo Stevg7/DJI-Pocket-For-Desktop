@@ -203,16 +203,16 @@
                                             Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1">
                                         <FontIcon Glyph="&#xE8B9;" FontSize="19" Foreground="{ThemeResource FluentWifiFg}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-                                    <TextBlock Text="正在使用机内相册" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                    <TextBlock Text="相机当前处于回放模式，需关闭相册窗口后才能继续使用相机与实时图传。"
+                                    <TextBlock x:Name="TxtAlbumOvTitle" Text="正在使用机内相册" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                    <TextBlock x:Name="TxtAlbumOvDesc" Text="相机当前处于回放模式，需关闭相册窗口后才能继续使用相机与实时图传。"
                                                FontSize="12"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                                TextWrapping="Wrap"
                                                TextAlignment="Center"
                                                LineHeight="19" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                        <Button Content="切回相册" MinWidth="104" Click="OnFocusAlbumClick" />
-                                        <Button Content="关闭相册并恢复" MinWidth="128" Style="{StaticResource AccentButtonStyle}" Click="OnCloseAlbumClick" />
+                                        <Button x:Name="BtnAlbumOvFocus" Content="切回相册" MinWidth="104" Click="OnFocusAlbumClick" />
+                                        <Button x:Name="BtnAlbumOvClose" Content="关闭相册并恢复" MinWidth="128" Style="{StaticResource AccentButtonStyle}" Click="OnCloseAlbumClick" />
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
@@ -354,16 +354,24 @@
                         </SelectorBar>
                     </Border>
 
-                    <!-- Protocol Mode Banner -->
-                    <InfoBar x:Name="WifiModeBanner"
-                             Grid.Row="1"
-                             Margin="10,8,10,0"
-                             IsOpen="False"
-                             IsClosable="True"
-                             Closed="OnWifiBannerClosed"
-                             Severity="Informational"
-                             Title="Wi-Fi 连接模式"
-                             Message="已自动禁用 USB/UVC 专属功能，仅保留通用与 Wi-Fi 功能" />
+                    <!-- Protocol Mode Banner + FFmpeg Warning Banner -->
+                    <StackPanel Grid.Row="1" Spacing="4">
+                        <InfoBar x:Name="WifiModeBanner"
+                                 Margin="10,8,10,0"
+                                 IsOpen="False"
+                                 IsClosable="True"
+                                 Closed="OnWifiBannerClosed"
+                                 Severity="Informational"
+                                 Title="Wi-Fi 连接模式"
+                                 Message="已自动禁用 USB/UVC 专属功能，仅保留通用与 Wi-Fi 功能" />
+                        <InfoBar x:Name="FfmpegMissingBanner"
+                                 Margin="10,4,10,0"
+                                 IsOpen="False"
+                                 IsClosable="True"
+                                 Severity="Warning"
+                                 Title="未检测到 ffmpeg.exe"
+                                 Message="Wi-Fi H.264 实时图传与本地 MP4/MKV 录制需要 ffmpeg.exe（可放到程序目录、加入 PATH 或通过 WinGet 安装）。" />
+                    </StackPanel>
 
                     <!-- TAB 1: GIMBAL -->
                     <ScrollViewer x:Name="TabGimbal" Grid.Row="2" VerticalScrollBarVisibility="Auto">
@@ -385,7 +393,7 @@
                                             <FontIcon Glyph="&#xE7FC;" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             <TextBlock x:Name="SecJoystick" Text="虚拟摇杆" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                             <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
-                                                <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock x:Name="BadgeJoyCommon" Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </Border>
                                         </StackPanel>
                                         <TextBlock x:Name="PoseReadout"
@@ -536,7 +544,7 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <TextBlock x:Name="SecColorGrade" Text="实时调色" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                             <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="5,0" VerticalAlignment="Center">
-                                                <TextBlock Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                                <TextBlock x:Name="BadgeColorGradeCommon" Text="通用" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                             </Border>
                                         </StackPanel>
                                         <Button x:Name="BtnResetColor" Content="重置" HorizontalAlignment="Right" Padding="8,2" FontSize="11" Margin="0,0,8,0" Click="OnResetColorClick" />
@@ -607,7 +615,7 @@
                                             <ToggleButton x:Name="ChkHud" Grid.Column="2" Content="画面 HUD" Style="{StaticResource FluentSoftToggleStyle}" HorizontalAlignment="Stretch" Click="OnMonitorClick" />
                                         </Grid>
                                         <StackPanel x:Name="HudOptionsPanel" Spacing="5" Margin="0,2,0,0">
-                                            <TextBlock Text="HUD 参数显示位置" Style="{StaticResource FluentMiniLabelStyle}" />
+                                            <TextBlock x:Name="LblHudOptionsTitle" Text="HUD 参数显示位置" Style="{StaticResource FluentMiniLabelStyle}" />
                                             <Grid ColumnSpacing="8" RowSpacing="4">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -622,19 +630,19 @@
                                                     <RowDefinition Height="Auto" />
                                                     <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
-                                                <TextBlock Grid.Row="0" Grid.Column="0" Text="图传分辨率/帧率" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudStream" Grid.Row="0" Grid.Column="0" Text="图传分辨率/帧率" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosStreamCombo" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="1" Grid.Column="0" Text="拍摄模式/规格" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudMode" Grid.Row="1" Grid.Column="0" Text="拍摄模式/规格" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosModeCombo" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="2" Grid.Column="0" Text="曝光/ISO/色温/AF" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudCam" Grid.Row="2" Grid.Column="0" Text="曝光/ISO/色温/AF" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosCamParamsCombo" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="3" Grid.Column="0" Text="云台角度" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudGimbal" Grid.Row="3" Grid.Column="0" Text="云台角度" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosGimbalCombo" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="4" Grid.Column="0" Text="电量" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudBat" Grid.Row="4" Grid.Column="0" Text="电量" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosBatteryCombo" Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="5" Grid.Column="0" Text="SD 剩余" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudSd" Grid.Row="5" Grid.Column="0" Text="SD 剩余" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosStorageCombo" Grid.Row="5" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Row="6" Grid.Column="0" Text="跟随状态" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblHudTrack" Grid.Row="6" Grid.Column="0" Text="跟随状态" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="HudPosTrackCombo" Grid.Row="6" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" SelectionChanged="OnHudPosChanged" PointerWheelChanged="OnIgnoreComboWheel" />
                                             </Grid>
                                         </StackPanel>
@@ -904,7 +912,7 @@
                             <Expander x:Name="ExpWifiConnect" IsExpanded="True" Style="{StaticResource FluentExpanderStyle}" Expanding="OnCardExpanderChanged" Collapsed="OnCardExpanderChanged">
                                 <Expander.Header>
                                     <Grid>
-                                        <TextBlock Text="Wi-Fi 连接向导" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SecWifiConnect" Text="Wi-Fi 连接向导" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                         <Border HorizontalAlignment="Right" Margin="0,0,8,0" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                             <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
                                         </Border>
@@ -912,7 +920,7 @@
                                 </Expander.Header>
                                 <Expander.Content>
                                     <StackPanel Spacing="9">
-                                    <TextBlock Text="按顺序完成 ① → ② → ③ 即可直连 Pocket（高亮按钮为当前建议步骤）" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="TxtWifiWizardDesc" Text="按顺序完成 ① → ② → ③ 即可直连 Pocket（高亮按钮为当前建议步骤）" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
 
                                     <!-- Step 1: BLE Wake -->
                                     <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="6" Padding="8,7">
@@ -922,7 +930,7 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="① 蓝牙唤醒热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="TxtWifiStep1Title" Grid.Column="0" Text="① 蓝牙唤醒热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 <TextBlock x:Name="Step1Badge" Grid.Column="1" Text="建议操作" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                                             </Grid>
                                             <Button x:Name="BtnBleWake" Content="扫描并唤醒热点" Style="{StaticResource AccentButtonStyle}" FontSize="11.5" HorizontalAlignment="Stretch" Click="OnBleWakeClick" />
@@ -938,7 +946,7 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="② 连接相机热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="TxtWifiStep2Title" Grid.Column="0" Text="② 连接相机热点" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 <TextBlock x:Name="Step2Badge" Grid.Column="1" Text="待唤醒" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                                             </Grid>
                                             <Grid ColumnSpacing="5">
@@ -961,7 +969,7 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="③ 开始控制与图传" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="TxtWifiStep3Title" Grid.Column="0" Text="③ 开始控制与图传" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                                 <TextBlock x:Name="Step3Badge" Grid.Column="1" Text="未连接" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
                                             </Grid>
                                             <Grid ColumnSpacing="8">
@@ -969,7 +977,7 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="启用 Wi-Fi 图传 (H.264)" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblWifiLiveView" Grid.Column="0" Text="启用 Wi-Fi 图传 (H.264)" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ToggleSwitch x:Name="ChkWifiLiveView" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" Toggled="OnWifiLiveViewOptionToggled" />
                                             </Grid>
                                             <Grid ColumnSpacing="8">
@@ -977,7 +985,7 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="使用 Wi-Fi 画面预览" FontSize="11.5" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblWifiUseVideo" Grid.Column="0" Text="使用 Wi-Fi 画面预览" FontSize="11.5" VerticalAlignment="Center" />
                                                 <ToggleSwitch x:Name="ChkWifiUseVideo" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" Toggled="OnWifiUseVideoToggled" />
                                             </Grid>
                                             <Grid ColumnSpacing="6">
@@ -988,13 +996,13 @@
                                                 <Button x:Name="BtnWifiConnect" Grid.Column="0" Content="连接控制 / 图传" FontSize="11.5" HorizontalAlignment="Stretch" Click="OnWifiConnectClick" />
                                                 <Button x:Name="BtnWifiDisconnect" Grid.Column="1" Content="断开" FontSize="11.5" MinWidth="74" IsEnabled="False" Click="OnWifiDisconnectClick" />
                                             </Grid>
-                                            <TextBlock Text="注意：本按钮不会连接 Wi-Fi 热点，请先完成 ① ② 或在系统 Wi-Fi 中手动连上 Pocket" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
+                                            <TextBlock x:Name="TxtWifiStep3Note" Text="注意：本按钮不会连接 Wi-Fi 热点，请先完成 ① ② 或在系统 Wi-Fi 中手动连上 Pocket" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Border>
 
                                     <Expander IsExpanded="False" Style="{StaticResource FluentExpanderStyle}">
                                         <Expander.Header>
-                                            <TextBlock Text="高级连接参数（IP / PIN）" FontSize="11.5" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="TxtWifiAdvParams" Text="高级连接参数（IP / PIN）" FontSize="11.5" FontWeight="SemiBold" />
                                         </Expander.Header>
                                         <Expander.Content>
                                             <Grid ColumnSpacing="6">
@@ -1019,7 +1027,7 @@
                             <Expander x:Name="WifiModeCard" IsExpanded="True" Style="{StaticResource FluentExpanderStyle}" Expanding="OnCardExpanderChanged" Collapsed="OnCardExpanderChanged">
                                 <Expander.Header>
                                     <Grid>
-                                        <TextBlock Text="拍摄模式与相册" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SecWifiMode" Text="拍摄模式与相册" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                         <Border HorizontalAlignment="Right" Margin="0,0,8,0" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                             <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
                                         </Border>
@@ -1027,7 +1035,7 @@
                                 </Expander.Header>
                                 <Expander.Content>
                                     <StackPanel Spacing="8">
-                                        <TextBlock Text="拍摄模式" Style="{StaticResource FluentMiniLabelStyle}" />
+                                        <TextBlock x:Name="LblWifiModeGroup" Text="拍摄模式" Style="{StaticResource FluentMiniLabelStyle}" />
                                         <Grid ColumnSpacing="4" RowSpacing="4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*" />
@@ -1077,7 +1085,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="画幅" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="LblPhotoAspect" Grid.Column="0" Text="画幅" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <ToggleButton x:Name="BtnPhoto169" Grid.Column="1" Content="16:9" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPhotoAspectClick" Tag="169" />
                                                     <ToggleButton x:Name="BtnPhoto11" Grid.Column="2" Content="1:1" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPhotoAspectClick" Tag="11" />
                                                 </Grid>
@@ -1087,7 +1095,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="格式" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="LblPhotoFmt" Grid.Column="0" Text="格式" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <ToggleButton x:Name="BtnPhotoJpeg" Grid.Column="1" Content="JPEG" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPhotoFormatClick" Tag="jpeg" />
                                                     <ToggleButton x:Name="BtnPhotoRaw" Grid.Column="2" Content="JPEG+RAW" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPhotoFormatClick" Tag="raw" />
                                                 </Grid>
@@ -1102,9 +1110,9 @@
                                                         <ColumnDefinition Width="1.2*" />
                                                         <ColumnDefinition Width="1.2*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <Border x:Name="ChipLapseVid" Grid.Column="0" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock Text="视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
-                                                    <Border x:Name="ChipLapseJpeg" Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock Text="JPEG+视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
-                                                    <Border x:Name="ChipLapseRaw" Grid.Column="2" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock Text="RAW+视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
+                                                    <Border x:Name="ChipLapseVid" Grid.Column="0" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock x:Name="TxtLapseVid" Text="视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
+                                                    <Border x:Name="ChipLapseJpeg" Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock x:Name="TxtLapseJpeg" Text="JPEG+视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
+                                                    <Border x:Name="ChipLapseRaw" Grid.Column="2" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock x:Name="TxtLapseRaw" Text="RAW+视频" FontSize="10.5" HorizontalAlignment="Center" /></Border>
                                                 </Grid>
                                                 <TextBlock x:Name="TxtTimelapseMeta" Text="间隔 -- · 时长 --（只读同步）" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                             </StackPanel>
@@ -1128,7 +1136,7 @@
                                                     <Border x:Name="ChipHyp15x" Grid.Row="1" Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock Text="15×" FontSize="10.5" HorizontalAlignment="Center" /></Border>
                                                     <Border x:Name="ChipHyp30x" Grid.Row="1" Grid.Column="2" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="3,3"><TextBlock Text="30×" FontSize="10.5" HorizontalAlignment="Center" /></Border>
                                                 </Grid>
-                                                <TextBlock Text="倍率来自机内只读同步（写入指令待抓包核对）" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <TextBlock x:Name="TxtHyperlapseHint" Text="倍率来自机内只读同步（写入指令待抓包核对）" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                             </StackPanel>
 
                                             <!-- Motionlapse panel (0x18: direction writable via 02/8E 0x0037) -->
@@ -1154,7 +1162,7 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="类型" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="LblPanoType" Grid.Column="0" Text="类型" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <ToggleButton x:Name="BtnPano180" Grid.Column="1" Content="180°" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPanoTypeClick" Tag="180" />
                                                     <ToggleButton x:Name="BtnPano33" Grid.Column="2" Content="3×3" Style="{StaticResource FluentSoftToggleStyle}" FontSize="11" Padding="4,4" HorizontalAlignment="Stretch" Click="OnWifiPanoTypeClick" Tag="3x3" />
                                                 </Grid>
@@ -1164,11 +1172,11 @@
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="格式" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock x:Name="LblPanoFmt" Grid.Column="0" Text="格式" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                                                     <Border x:Name="ChipPanoJpeg" Grid.Column="1" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="4,3"><TextBlock Text="JPEG" FontSize="11" HorizontalAlignment="Center" /></Border>
                                                     <Border x:Name="ChipPanoRaw" Grid.Column="2" Background="{ThemeResource ControlFillColorSecondaryBrush}" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="5" Padding="4,3"><TextBlock Text="RAW" FontSize="11" HorizontalAlignment="Center" /></Border>
                                                 </Grid>
-                                                <TextBlock Text="格式为只读同步（02/E7 JPEG 载荷待核对）" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                                <TextBlock x:Name="TxtPanoHint" Text="格式为只读同步（02/E7 JPEG 载荷待核对）" FontSize="10.5" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                             </StackPanel>
                                         </StackPanel>
 
@@ -1176,7 +1184,7 @@
                                         <Button x:Name="BtnWifiOpenAlbum" HorizontalAlignment="Stretch" Click="OnWifiOpenAlbumClick">
                                             <StackPanel Orientation="Horizontal" Spacing="6">
                                                 <FontIcon Glyph="&#xE8B9;" FontSize="12" />
-                                                <TextBlock Text="机内相册与回放" FontSize="11.5" FontWeight="SemiBold" />
+                                                <TextBlock x:Name="TxtWifiOpenAlbum" Text="机内相册与回放" FontSize="11.5" FontWeight="SemiBold" />
                                             </StackPanel>
                                         </Button>
                                     </StackPanel>
@@ -1188,7 +1196,7 @@
                                 <Expander.Header>
                                     <Grid>
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <TextBlock Text="机内参数" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="SecWifiCam" Text="机内参数" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                             <Border Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                                 <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
                                             </Border>
@@ -1203,12 +1211,12 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="Pro 模式（高级画面参数）" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="LblWifiProToggle" Grid.Column="0" Text="Pro 模式（高级画面参数）" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FluentAmberFg}" VerticalAlignment="Center" />
                                             <ToggleSwitch x:Name="ChkWifiPro" Grid.Column="1" Style="{StaticResource FluentCompactToggleSwitch}" HorizontalAlignment="Right" Toggled="OnWifiProToggled" />
                                         </Grid>
                                         <TextBlock x:Name="WifiProHintText" Text="" Visibility="Collapsed" Style="{StaticResource FluentSubtleCaptionStyle}" />
                                         <StackPanel x:Name="WifiProPanel" Spacing="7">
-                                            <TextBlock Text="曝光与白平衡" Style="{StaticResource FluentMiniLabelStyle}" Margin="0,6,0,0" />
+                                            <TextBlock x:Name="LblWifiGrpExpWb" Text="曝光与白平衡" Style="{StaticResource FluentMiniLabelStyle}" Margin="0,6,0,0" />
                                             <Grid ColumnSpacing="6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1226,7 +1234,7 @@
                                                 </Grid.ColumnDefinitions>
                                                 <TextBlock Grid.Column="0" Text="ISO" FontSize="12" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="WifiIsoCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiIsoChanged" PointerWheelChanged="OnIgnoreComboWheel" />
-                                                <TextBlock Grid.Column="2" Text="上限" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblWifiIsoMax" Grid.Column="2" Text="上限" FontSize="12" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="WifiIsoMaxCombo" Grid.Column="3" HorizontalAlignment="Stretch" SelectionChanged="OnWifiIsoMaxChanged" PointerWheelChanged="OnIgnoreComboWheel" />
                                             </Grid>
                                             <Grid ColumnSpacing="6">
@@ -1236,7 +1244,7 @@
                                                     <ColumnDefinition Width="Auto" />
                                                     <ColumnDefinition Width="96" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="快门" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblWifiShutter" Grid.Column="0" Text="快门" FontSize="12" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="WifiShutterCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiShutterChanged" PointerWheelChanged="OnIgnoreComboWheel" />
                                                 <TextBlock Grid.Column="2" Text="EV" FontSize="12" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="WifiEvCombo" Grid.Column="3" HorizontalAlignment="Stretch" SelectionChanged="OnWifiEvChanged" PointerWheelChanged="OnIgnoreComboWheel" />
@@ -1247,13 +1255,13 @@
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" Text="色温" FontSize="12" VerticalAlignment="Center" />
+                                                <TextBlock x:Name="LblWifiWb" Grid.Column="0" Text="色温" FontSize="12" VerticalAlignment="Center" />
                                                 <ComboBox x:Name="WifiWbCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnWifiWbChanged" PointerWheelChanged="OnIgnoreComboWheel" />
                                                 <ToggleButton x:Name="BtnWifiAwb" Grid.Column="2" Content="AWB" Style="{StaticResource FluentSoftToggleStyle}" Padding="10,4" Click="OnWifiAwbClick" />
                                             </Grid>
 
                                             <Border Style="{StaticResource FluentDividerStyle}" />
-                                            <TextBlock Text="色彩模式" Style="{StaticResource FluentMiniLabelStyle}" />
+                                            <TextBlock x:Name="LblWifiGrpColor" Text="色彩模式" Style="{StaticResource FluentMiniLabelStyle}" />
                                             <Grid ColumnSpacing="4">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1266,7 +1274,7 @@
                                             </Grid>
 
                                             <Border Style="{StaticResource FluentDividerStyle}" />
-                                            <TextBlock Text="对焦模式" Style="{StaticResource FluentMiniLabelStyle}" />
+                                            <TextBlock x:Name="LblWifiGrpFocus" Text="对焦模式" Style="{StaticResource FluentMiniLabelStyle}" />
                                             <Grid ColumnSpacing="4">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1279,7 +1287,7 @@
                                             </Grid>
 
                                             <Border Style="{StaticResource FluentDividerStyle}" />
-                                            <TextBlock Text="视频编码" Style="{StaticResource FluentMiniLabelStyle}" />
+                                            <TextBlock x:Name="LblWifiGrpCodec" Text="视频编码" Style="{StaticResource FluentMiniLabelStyle}" />
                                             <Grid ColumnSpacing="6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1290,7 +1298,7 @@
                                             </Grid>
 
                                             <Border Style="{StaticResource FluentDividerStyle}" />
-                                            <TextBlock Text="声音（声道）" Style="{StaticResource FluentMiniLabelStyle}" />
+                                            <TextBlock x:Name="LblWifiGrpAudio" Text="声音（声道）" Style="{StaticResource FluentMiniLabelStyle}" />
                                             <Grid ColumnSpacing="6">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
@@ -1308,7 +1316,7 @@
                             <Expander x:Name="WifiTrackCard" IsExpanded="True" Style="{StaticResource FluentExpanderStyle}" Expanding="OnCardExpanderChanged" Collapsed="OnCardExpanderChanged">
                                 <Expander.Header>
                                     <Grid>
-                                        <TextBlock Text="机内跟随" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SecWifiTrack" Text="机内跟随" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                         <Border HorizontalAlignment="Right" Margin="0,0,8,0" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                             <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
                                         </Border>
@@ -1322,7 +1330,7 @@
                                                 <ColumnDefinition Width="Auto" />
                                                 <ColumnDefinition Width="*" />
                                             </Grid.ColumnDefinitions>
-                                            <TextBlock Grid.Column="0" Text="机内跟随模式" FontSize="11" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="LblWifiTrackMode" Grid.Column="0" Text="机内跟随模式" FontSize="11" VerticalAlignment="Center" />
                                             <ComboBox x:Name="WifiTrackModeCombo" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11" PointerWheelChanged="OnIgnoreComboWheel" />
                                         </Grid>
                                         <Grid ColumnSpacing="6">
@@ -1341,7 +1349,7 @@
                             <Expander x:Name="WifiGimbalCard" IsExpanded="True" Style="{StaticResource FluentExpanderStyle}" Expanding="OnCardExpanderChanged" Collapsed="OnCardExpanderChanged">
                                 <Expander.Header>
                                     <Grid>
-                                        <TextBlock Text="云台模式与变焦" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="SecWifiGimbal" Text="云台模式与变焦" Style="{StaticResource FluentSectionHeaderStyle}" VerticalAlignment="Center" />
                                         <Border HorizontalAlignment="Right" Margin="0,0,8,0" Background="{ThemeResource FluentWifiBg}" BorderBrush="{ThemeResource FluentWifiBorder}" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                             <TextBlock Text="Wi-Fi" FontSize="9.5" FontWeight="SemiBold" Foreground="{ThemeResource FluentWifiFg}" />
                                         </Border>
@@ -1359,7 +1367,7 @@
                                         </Grid>
                                         <Border Style="{StaticResource FluentDividerStyle}" />
                                         <Grid>
-                                            <TextBlock Text="数码变焦（支持滚轮）" Style="{StaticResource FluentMiniLabelStyle}" VerticalAlignment="Center" />
+                                            <TextBlock x:Name="LblWifiZoom" Text="数码变焦（支持滚轮）" Style="{StaticResource FluentMiniLabelStyle}" VerticalAlignment="Center" />
                                             <TextBlock x:Name="WifiZoomLabel" Text="1.0×" FontSize="11.5" FontFamily="Cascadia Mono, Consolas" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
                                         </Grid>
                                         <Slider x:Name="SlWifiZoom" Minimum="10" Maximum="40" StepFrequency="1" Value="10" IsThumbToolTipEnabled="False" ValueChanged="OnWifiZoomSliderChanged" />
@@ -1504,7 +1512,7 @@
                                         </Grid>
                                         <Expander IsExpanded="False" Style="{StaticResource FluentExpanderStyle}">
                                             <Expander.Header>
-                                                <TextBlock Text="连接日志与原始 DUML 调试" FontSize="12" FontWeight="SemiBold" />
+                                                <TextBlock x:Name="TxtWifiExpRaw" Text="连接日志与原始 DUML 调试" FontSize="12" FontWeight="SemiBold" />
                                             </Expander.Header>
                                             <Expander.Content>
                                                 <StackPanel Spacing="6">

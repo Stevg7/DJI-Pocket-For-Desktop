@@ -4,28 +4,43 @@ using OsmoMimo.Core.Models;
 
 namespace OsmoMimo.Core.Media;
 
-/// <summary>Fast 3D .cube LUT loader and applier using quantized lookup table.</summary>
+/// <summary>Fast 3D .cube LUT loader and trilinear-interpolating applier.</summary>
 public sealed class CubeLut
 {
+    public const int MinLutSize = 2;
+    public const int MaxLutSize = 129;
+
     public string Name { get; }
     public int Size { get; }
-    private readonly int[] _idxR = new int[256];
-    private readonly int[] _idxG = new int[256];
-    private readonly int[] _idxB = new int[256];
-    private readonly byte[] _flatBgr; // length = size^3 * 3
+    private readonly int[] _loR = new int[256];
+    private readonly int[] _hiR = new int[256];
+    private readonly int[] _loG = new int[256];
+    private readonly int[] _hiG = new int[256];
+    private readonly int[] _loB = new int[256];
+    private readonly int[] _hiB = new int[256];
+    private readonly float[] _frac = new float[256];
+    private readonly float[] _flatBgr; // length = size^3 * 3
 
-    private CubeLut(string name, int size, byte[] flatBgr)
+    private CubeLut(string name, int size, float[] flatBgr)
     {
         Name = name;
         Size = size;
         _flatBgr = flatBgr;
         double scale = (size - 1) / 255.0;
+        int strideG = size;
+        int strideB = size * size;
         for (int i = 0; i < 256; i++)
         {
-            int idx = Math.Clamp((int)Math.Round(i * scale), 0, size - 1);
-            _idxR[i] = idx;
-            _idxG[i] = idx * size;
-            _idxB[i] = idx * size * size;
+            double pos = i * scale;
+            int lo = Math.Clamp((int)Math.Floor(pos), 0, size - 1);
+            int hi = Math.Min(lo + 1, size - 1);
+            _loR[i] = lo;
+            _hiR[i] = hi;
+            _loG[i] = lo * strideG;
+            _hiG[i] = hi * strideG;
+            _loB[i] = lo * strideB;
+            _hiB[i] = hi * strideB;
+            _frac[i] = (float)(pos - lo);
         }
     }
 
@@ -42,7 +57,16 @@ public sealed class CubeLut
             if (line.StartsWith("LUT_3D_SIZE", StringComparison.OrdinalIgnoreCase))
             {
                 var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length >= 2) size = int.Parse(parts[1], CultureInfo.InvariantCulture);
+                if (parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed))
+                {
+                    if (parsed is < MinLutSize or > MaxLutSize)
+                        throw new InvalidDataException($"不支持的 LUT_3D_SIZE ({parsed})，允许范围为 {MinLutSize}–{MaxLutSize}");
+                    size = parsed;
+                }
+                else
+                {
+                    throw new InvalidDataException("无效的 .cube 文件：LUT_3D_SIZE 数值错误");
+                }
                 continue;
             }
             if (line.StartsWith("DOMAIN_MIN", StringComparison.OrdinalIgnoreCase)
@@ -61,20 +85,20 @@ public sealed class CubeLut
             }
         }
 
-        if (size <= 1)
+        if (size < MinLutSize)
             throw new InvalidDataException("无效的 .cube 文件：缺少 LUT_3D_SIZE");
-        int expected = size * size * size;
+        long expected = (long)size * size * size;
         if (values.Count != expected)
             throw new InvalidDataException($"LUT 数据点数量不匹配：期望 {expected}，实际 {values.Count}");
 
-        var flatBgr = new byte[expected * 3];
+        var flatBgr = new float[expected * 3];
         for (int i = 0; i < expected; i++)
         {
             var (r, g, b) = values[i];
             int o = i * 3;
-            flatBgr[o] = (byte)Math.Clamp((int)(b * 255.0f + 0.5f), 0, 255);
-            flatBgr[o + 1] = (byte)Math.Clamp((int)(g * 255.0f + 0.5f), 0, 255);
-            flatBgr[o + 2] = (byte)Math.Clamp((int)(r * 255.0f + 0.5f), 0, 255);
+            flatBgr[o] = Math.Clamp(b, 0f, 1f) * 255f;
+            flatBgr[o + 1] = Math.Clamp(g, 0f, 1f) * 255f;
+            flatBgr[o + 2] = Math.Clamp(r, 0f, 1f) * 255f;
         }
         return new CubeLut(Path.GetFileNameWithoutExtension(path), size, flatBgr);
     }
@@ -88,25 +112,58 @@ public sealed class CubeLut
         int stepDst = (int)dst.Step();
         byte* srcBase = (byte*)bgr.DataPointer;
         byte* dstBase = (byte*)dst.DataPointer;
+        bool fullBlend = intensity >= 0.999;
 
-        fixed (int* pIdxR = _idxR, pIdxG = _idxG, pIdxB = _idxB)
-        fixed (byte* pFlat = _flatBgr)
+        fixed (int* pLoR = _loR, pHiR = _hiR, pLoG = _loG, pHiG = _hiG, pLoB = _loB, pHiB = _hiB)
+        fixed (float* pFrac = _frac, pFlat = _flatBgr)
         {
-            int[] idxR = _idxR, idxG = _idxG, idxB = _idxB;
-            byte[] flat = _flatBgr;
-            bool fullBlend = intensity >= 0.999;
+            // Keep pointer locals safe inside Parallel.For lambda
+            IntPtr loRPtr = (IntPtr)pLoR, hiRPtr = (IntPtr)pHiR;
+            IntPtr loGPtr = (IntPtr)pLoG, hiGPtr = (IntPtr)pHiG;
+            IntPtr loBPtr = (IntPtr)pLoB, hiBPtr = (IntPtr)pHiB;
+            IntPtr fracPtr = (IntPtr)pFrac, flatPtr = (IntPtr)pFlat;
+
             Parallel.For(0, rows, y =>
             {
+                int* loR = (int*)loRPtr; int* hiR = (int*)hiRPtr;
+                int* loG = (int*)loGPtr; int* hiG = (int*)hiGPtr;
+                int* loB = (int*)loBPtr; int* hiB = (int*)hiBPtr;
+                float* frac = (float*)fracPtr;
+                float* flat = (float*)flatPtr;
+
                 byte* sp = srcBase + y * stepSrc;
                 byte* dp = dstBase + y * stepDst;
                 for (int x = 0; x < cols; x++)
                 {
                     int o = x * 3;
                     byte b = sp[o], g = sp[o + 1], r = sp[o + 2];
-                    int fi = (idxB[b] + idxG[g] + idxR[r]) * 3;
-                    dp[o] = flat[fi];
-                    dp[o + 1] = flat[fi + 1];
-                    dp[o + 2] = flat[fi + 2];
+
+                    int r0 = loR[r], r1 = hiR[r];
+                    int g0 = loG[g], g1 = hiG[g];
+                    int b0 = loB[b], b1 = hiB[b];
+                    float fr = frac[r], fg = frac[g], fb = frac[b];
+                    float ifr = 1f - fr, ifg = 1f - fg, ifb = 1f - fb;
+
+                    int i000 = (b0 + g0 + r0) * 3;
+                    int i100 = (b0 + g0 + r1) * 3;
+                    int i010 = (b0 + g1 + r0) * 3;
+                    int i110 = (b0 + g1 + r1) * 3;
+                    int i001 = (b1 + g0 + r0) * 3;
+                    int i101 = (b1 + g0 + r1) * 3;
+                    int i011 = (b1 + g1 + r0) * 3;
+                    int i111 = (b1 + g1 + r1) * 3;
+
+                    for (int c = 0; c < 3; c++)
+                    {
+                        float c00 = flat[i000 + c] * ifr + flat[i100 + c] * fr;
+                        float c10 = flat[i010 + c] * ifr + flat[i110 + c] * fr;
+                        float c01 = flat[i001 + c] * ifr + flat[i101 + c] * fr;
+                        float c11 = flat[i011 + c] * ifr + flat[i111 + c] * fr;
+                        float c0 = c00 * ifg + c10 * fg;
+                        float c1 = c01 * ifg + c11 * fg;
+                        float v = c0 * ifb + c1 * fb;
+                        dp[o + c] = (byte)Math.Clamp((int)(v + 0.5f), 0, 255);
+                    }
                 }
             });
             if (fullBlend) return dst;
@@ -120,7 +177,7 @@ public sealed class CubeLut
 }
 
 /// <summary>Real-time color grading, D-Log M / HLG preview restoration, and .cube 3D LUT engine.</summary>
-public sealed class ColorPipeline
+public sealed class ColorPipeline : IDisposable
 {
     private readonly byte[] _dlogLut = BuildDlogMLumaLut();
     private readonly byte[] _hlgLut = BuildHlgLumaLut();
@@ -130,6 +187,7 @@ public sealed class ColorPipeline
     private (double Ev, int Bright, int Contrast, double Gamma, int Temp, int Tint)? _cachedKey;
     private Mat? _cachedGradeLut; // 1x256 CV_8UC3
     private readonly object _lutLock = new();
+    private bool _disposed;
 
     public string LoadedLutName => _cubeLut?.Name ?? "";
 
@@ -304,13 +362,16 @@ public sealed class ColorPipeline
                 }
             }
 
-            // 2) Fast 3-channel grading LUT
-            var gradeLut = EnsureGradeLut(s);
-            if (gradeLut != null)
+            // 2) Fast 3-channel grading LUT (serialized to avoid racing cached Mat across threads)
+            lock (_lutLock)
             {
-                using var graded = new Mat();
-                Cv2.LUT(cur, gradeLut, graded);
-                graded.CopyTo(cur);
+                var gradeLut = EnsureGradeLut(s);
+                if (gradeLut != null)
+                {
+                    using var graded = new Mat();
+                    Cv2.LUT(cur, gradeLut, graded);
+                    graded.CopyTo(cur);
+                }
             }
 
             // 3) Saturation (Rec.709 blend)
@@ -340,6 +401,18 @@ public sealed class ColorPipeline
         {
             cur.Dispose();
             throw;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_lutLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _cachedGradeLut?.Dispose();
+            _cachedGradeLut = null;
+            _cubeLut = null;
         }
     }
 }
