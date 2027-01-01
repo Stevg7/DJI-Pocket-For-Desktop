@@ -11,7 +11,7 @@
 
 ## 下载安装
 - **最新版本下载页（Releases）**：https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/latest
-- **`v1.4.3` 安装包直链（x64 MSI，自包含无需预装运行库）**：[DJI-Pocket-For-Desktop-1.4.3-x64.msi](https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/download/v1.4.3/DJI-Pocket-For-Desktop-1.4.3-x64.msi)
+- **`v1.4.4` 安装包直链（x64 MSI，自包含无需预装运行库）**：[DJI-Pocket-For-Desktop-1.4.4-x64.msi](https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/download/v1.4.4/DJI-Pocket-For-Desktop-1.4.4-x64.msi)
 
 > 下载后双击 `.msi` 按向导安装即可。当前安装包使用自签名代码签名证书（`CN=Kura`），首次安装若出现 Windows SmartScreen 提示属正常现象。
 

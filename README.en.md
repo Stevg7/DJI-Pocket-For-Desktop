@@ -11,7 +11,7 @@ A native **Windows WinUI 3 (.NET 8)** desktop studio for monitoring and controll
 
 ## Download & Install
 - **Latest Release**: https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/latest
-- **`v1.4.3` Installer (x64 MSI, self-contained)**: [DJI-Pocket-For-Desktop-1.4.3-x64.msi](https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/download/v1.4.3/DJI-Pocket-For-Desktop-1.4.3-x64.msi)
+- **`v1.4.4` Installer (x64 MSI, self-contained)**: [DJI-Pocket-For-Desktop-1.4.4-x64.msi](https://github.com/Stevg7/DJI-Pocket-For-Desktop/releases/download/v1.4.4/DJI-Pocket-For-Desktop-1.4.4-x64.msi)
 
 > Run the `.msi` installer and follow the setup wizard. The current installer is signed with a self-signed code-signing certificate (`CN=Kura`), so Windows SmartScreen may show an "Unknown publisher" prompt on first launch.
 
